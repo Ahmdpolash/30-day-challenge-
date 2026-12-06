@@ -235,10 +235,53 @@ export function NotebookWorkspace() {
             })}
           </div>
 
-          {/* Mobile brand mark on left */}
-          <span className="md:hidden text-xs font-semibold tracking-tight text-foreground">
-            C{formatDayNumber(data.activeCycle.cycleNumber)} Reset
-          </span>
+          {/* Mobile brand logo + clean short name */}
+          <button
+            type="button"
+            onClick={() => handleSwitchTab("goals")}
+            className="md:hidden inline-flex items-center gap-1.5 text-xs font-semibold tracking-tight text-foreground cursor-pointer"
+            aria-label="Reset home"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              className="h-5 w-5 shrink-0"
+              aria-hidden="true"
+            >
+              <rect width="24" height="24" rx="6" fill="var(--accent)" />
+              <rect x="5.5" y="4" width="13.5" height="16" rx="2" fill="#FDFAF1" />
+              <line
+                x1="8.5"
+                y1="4"
+                x2="8.5"
+                y2="20"
+                stroke="#C46C62"
+                strokeOpacity="0.5"
+                strokeWidth="1"
+              />
+              <line
+                x1="10.5"
+                y1="9"
+                x2="16.5"
+                y2="9"
+                stroke="#2C5A4C"
+                strokeOpacity="0.5"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+              <line
+                x1="10.5"
+                y1="13"
+                x2="15"
+                y2="13"
+                stroke="#2C5A4C"
+                strokeOpacity="0.35"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>Reset</span>
+          </button>
 
           {/* Compact day pager + 30-day picker trigger */}
           <div className="flex items-center gap-0.5 min-w-0">
@@ -398,10 +441,16 @@ export function NotebookWorkspace() {
         )}
       </main>
 
+      {/* Soft bottom fade scrim so scrolling text never clashes with the floating glass dock */}
+      <div
+        aria-hidden="true"
+        className="apple-dock-scrim pointer-events-none fixed inset-x-0 bottom-0 z-30 h-24 md:hidden"
+      />
+
       {/* Apple iOS-style floating liquid glass bottom navbar (mobile only) */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2 md:hidden pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-3.5 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2 md:hidden pb-[env(safe-area-inset-bottom)]"
       >
         <div className="apple-glass-dock grid grid-cols-4 gap-0.5 rounded-full p-1.5">
           {TABS.map((tab) => {
