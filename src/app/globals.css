@@ -70,6 +70,7 @@
 
   --font-sans: var(--font-inter), var(--font-hind-siliguri), ui-sans-serif, system-ui, sans-serif;
   --font-serif: var(--font-newsreader), var(--font-tiro-bangla), ui-serif, Georgia, serif;
+  --font-arabic: var(--font-aref-ruqaa), ui-serif, serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 }
 

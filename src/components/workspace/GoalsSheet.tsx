@@ -7,6 +7,7 @@ import {
   MessageSquareText,
   Pencil,
   Plus,
+  Smartphone,
   Trash2,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ interface GoalsSheetProps {
   todayISO: string;
   onTogglePrayer: (prayerId: PrayerId) => void;
   onToggleTask: (taskId: string) => void;
+  onUpdateScreenTime: (hours: number | null) => void;
   onUpdateTaskNote: (noteKey: string, value: string) => void;
   onAddTask: (categoryId: string, label: string) => void;
   onRenameTask: (categoryId: string, taskId: string, label: string) => void;
@@ -48,6 +50,7 @@ export function GoalsSheet({
   todayISO,
   onTogglePrayer,
   onToggleTask,
+  onUpdateScreenTime,
   onUpdateTaskNote,
   onAddTask,
   onRenameTask,
@@ -59,6 +62,32 @@ export function GoalsSheet({
 }: GoalsSheetProps) {
   const [editMode, setEditMode] = useState(false);
   const [activeNote, setActiveNote] = useState<ActiveNoteTarget | null>(null);
+  const [screenDraft, setScreenDraft] = useState<{
+    entryId: string;
+    value: string;
+  } | null>(null);
+
+  const screenInputValue =
+    screenDraft && screenDraft.entryId === entry.id
+      ? screenDraft.value
+      : entry.screenTimeHours !== null
+      ? String(entry.screenTimeHours)
+      : "";
+
+  const handleScreenInputChange = (raw: string) => {
+    // Allow empty or valid non-negative decimals up to 24h
+    if (raw !== "" && !/^\d{0,2}(\.\d?)?$/.test(raw)) return;
+    setScreenDraft({ entryId: entry.id, value: raw });
+
+    if (raw === "") {
+      onUpdateScreenTime(null);
+      return;
+    }
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 24) {
+      onUpdateScreenTime(Math.round(parsed * 10) / 10);
+    }
+  };
 
   // Quick inline add-task state per category
   const [addingInCat, setAddingInCat] = useState<string | null>(null);
@@ -230,13 +259,40 @@ export function GoalsSheet({
                     </button>
                   </form>
                 ) : (
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {String(idx + 1).padStart(2, "0")}
-                    </span>
-                    <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground-secondary truncate">
-                      {goal.title}
-                    </h2>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <div className="flex items-baseline gap-2 min-w-0">
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground-secondary truncate">
+                        {goal.title}
+                      </h2>
+                    </div>
+
+                    {(goal.id === "screen_sleep" ||
+                      goal.title.toLowerCase().includes("screen")) && (
+                      <label
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background/80 px-2 py-0.5 text-xs focus-within:border-accent/60 focus-within:bg-surface transition-colors"
+                        title="Daily phone screen time (hours)"
+                      >
+                        <Smartphone className="h-3 w-3 text-muted-foreground shrink-0" />
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={screenInputValue}
+                          onChange={(e) =>
+                            handleScreenInputChange(e.target.value)
+                          }
+                          onBlur={() => setScreenDraft(null)}
+                          placeholder="0.0"
+                          aria-label="Daily screen time in hours"
+                          className="w-10 bg-transparent text-center font-mono text-base sm:text-xs font-medium text-foreground placeholder:text-muted-foreground/50 focus:outline-none"
+                        />
+                        <span className="text-[11px] text-muted-foreground">
+                          hr
+                        </span>
+                      </label>
+                    )}
                   </div>
                 )}
 

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import {
+  Aref_Ruqaa,
   Atma,
   Hind_Siliguri,
   Inter,
@@ -69,6 +70,13 @@ const notoSerifBengali = Noto_Serif_Bengali({
   display: "swap",
 });
 
+const arefRuqaa = Aref_Ruqaa({
+  variable: "--font-aref-ruqaa",
+  subsets: ["arabic", "latin"],
+  weight: ["400", "700"],
+  display: "swap",
+});
+
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
@@ -76,8 +84,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "My 30-Day Reset",
-  description: "Personal daily checklist and diary.",
+  title: "Sabr · صبر",
+  description: "Personal daily discipline, diary & notes.",
 };
 
 export default function RootLayout({
@@ -98,6 +106,7 @@ export default function RootLayout({
         atma.variable,
         hindSiliguri.variable,
         notoSerifBengali.variable,
+        arefRuqaa.variable,
         jetbrainsMono.variable,
       ].join(" ")}
     >

@@ -41,6 +41,7 @@ export interface DailyEntry {
   dayNumber: number; // 1..30
   date: string; // YYYY-MM-DD
   prayers: PrayerStatus;
+  screenTimeHours: number | null;
   completedTasks: Record<string, boolean>;
   taskNotes: Record<string, string>;
   diaryText: string;

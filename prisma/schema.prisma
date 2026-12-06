@@ -50,14 +50,15 @@ model DailyEntry {
   cycle          Cycle    @relation(fields: [cycleId], references: [id], onDelete: Cascade)
   dayNumber      Int
   date           String   // YYYY-MM-DD local date
-  fajr           Boolean  @default(false)
-  dhuhr          Boolean  @default(false)
-  asr            Boolean  @default(false)
-  maghrib        Boolean  @default(false)
-  isha           Boolean  @default(false)
-  completedTasks Json     @default("{}")
-  taskNotes      Json     @default("{}")
-  diaryText      String   @default("")
+  fajr            Boolean  @default(false)
+  dhuhr           Boolean  @default(false)
+  asr             Boolean  @default(false)
+  maghrib         Boolean  @default(false)
+  isha            Boolean  @default(false)
+  screenTimeHours Float?
+  completedTasks  Json     @default("{}")
+  taskNotes       Json     @default("{}")
+  diaryText       String   @default("")
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

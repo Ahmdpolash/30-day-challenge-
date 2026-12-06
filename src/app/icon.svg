@@ -1,9 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="6" y="4" width="52" height="56" rx="10" fill="#2C5A4C" />
-  <rect x="14" y="10" width="38" height="44" rx="4" fill="#FDFAF1" />
-  <line x1="21" y1="10" x2="21" y2="54" stroke="#C46C62" stroke-opacity="0.45" stroke-width="1.5" />
-  <line x1="25" y1="22" x2="45" y2="22" stroke="#2C5A4C" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round" />
-  <line x1="25" y1="31" x2="45" y2="31" stroke="#2C5A4C" stroke-opacity="0.3" stroke-width="2" stroke-linecap="round" />
-  <line x1="25" y1="40" x2="39" y2="40" stroke="#2C5A4C" stroke-opacity="0.3" stroke-width="2" stroke-linecap="round" />
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#2C5A4C" />
+  <rect x="7" y="7" width="50" height="50" rx="11" stroke="#FDFAF1" stroke-opacity="0.22" stroke-width="1.2" />
+  <text
+    x="32"
+    y="41"
+    text-anchor="middle"
+    fill="#FDFAF1"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="27"
+    font-weight="700"
+    direction="rtl"
+  >صبر</text>
 </svg>
-

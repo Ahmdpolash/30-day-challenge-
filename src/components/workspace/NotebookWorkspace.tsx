@@ -28,6 +28,7 @@ import { NotesView } from "@/components/workspace/NotesView";
 import { MiniProgressSheet } from "@/components/workspace/MiniProgressSheet";
 import { DayPickerDialog } from "@/components/workspace/DayPickerDialog";
 import { WorkspaceSkeleton } from "@/components/workspace/WorkspaceSkeleton";
+import { SabrBrand } from "@/components/workspace/SabrBrand";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -62,6 +63,7 @@ export function NotebookWorkspace() {
     flushAllSaves,
     togglePrayer,
     toggleTask,
+    updateScreenTime,
     updateTaskNote,
     updateDiaryText,
     addTask,
@@ -205,83 +207,39 @@ export function NotebookWorkspace() {
       {/* Slim sticky top bar */}
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md">
         <div className="mx-auto flex h-13 max-w-3xl items-center justify-between gap-2 px-3.5 sm:px-6">
-          {/* Desktop 4-tab switch */}
-          <div
-            role="tablist"
-            aria-label="Workspace view"
-            className="hidden md:inline-flex shrink-0 items-center rounded-lg border border-border bg-surface p-0.5"
-          >
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => handleSwitchTab(tab.id)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                    isActive
-                      ? "bg-accent text-accent-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {/* Left: Sabr Arabic calligraphy brand + Desktop 4-tab switch */}
+          <div className="flex items-center gap-3 shrink-0">
+            <SabrBrand onClick={() => handleSwitchTab("goals")} />
 
-          {/* Mobile brand logo + clean short name */}
-          <button
-            type="button"
-            onClick={() => handleSwitchTab("goals")}
-            className="md:hidden inline-flex items-center gap-1.5 text-xs font-semibold tracking-tight text-foreground cursor-pointer"
-            aria-label="Reset home"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              className="h-5 w-5 shrink-0"
-              aria-hidden="true"
+            <div
+              role="tablist"
+              aria-label="Workspace view"
+              className="hidden md:inline-flex shrink-0 items-center rounded-lg border border-border bg-surface p-0.5"
             >
-              <rect width="24" height="24" rx="6" fill="var(--accent)" />
-              <rect x="5.5" y="4" width="13.5" height="16" rx="2" fill="#FDFAF1" />
-              <line
-                x1="8.5"
-                y1="4"
-                x2="8.5"
-                y2="20"
-                stroke="#C46C62"
-                strokeOpacity="0.5"
-                strokeWidth="1"
-              />
-              <line
-                x1="10.5"
-                y1="9"
-                x2="16.5"
-                y2="9"
-                stroke="#2C5A4C"
-                strokeOpacity="0.5"
-                strokeWidth="1.2"
-                strokeLinecap="round"
-              />
-              <line
-                x1="10.5"
-                y1="13"
-                x2="15"
-                y2="13"
-                stroke="#2C5A4C"
-                strokeOpacity="0.35"
-                strokeWidth="1.2"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span>Reset</span>
-          </button>
+              {TABS.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleSwitchTab(tab.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                      isActive
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* Compact day pager + 30-day picker trigger */}
           <div className="flex items-center gap-0.5 min-w-0">
@@ -386,6 +344,9 @@ export function NotebookWorkspace() {
             todayISO={todayISO}
             onTogglePrayer={(prayerId) => togglePrayer(selectedDay, prayerId)}
             onToggleTask={(taskId) => toggleTask(selectedDay, taskId)}
+            onUpdateScreenTime={(hours) =>
+              updateScreenTime(selectedDay, hours)
+            }
             onUpdateTaskNote={(noteKey, value) =>
               updateTaskNote(selectedDay, noteKey, value)
             }

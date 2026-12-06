@@ -1,6 +1,6 @@
-# 30-day-challenge-
+# Sabr · صبر
 
-Personal 30-Day Reset checklist, realistic ruled Bangla & English diary, and minimal progress tracker backed by Neon PostgreSQL + Prisma.
+Personal daily checklist, realistic ruled Bangla & English diary, quick notes, and 30-day cycle progress tracker backed by Neon PostgreSQL + Prisma.
 
 ## Stack
 - Next.js (App Router) + TypeScript

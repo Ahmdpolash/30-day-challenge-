@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Archive, Check, Feather, Lock } from "lucide-react";
+import { Archive, Check, Feather, Lock, Smartphone } from "lucide-react";
 import { getDayCompletion, PRAYERS } from "@/config/goals";
 import {
   formatDayNumber,
@@ -51,6 +51,8 @@ export function MiniProgressSheet({
     let prayersDone = 0;
     const prayersPossible = unlocked.length * PRAYERS.length;
     let diaryDays = 0;
+    let screenSum = 0;
+    let screenDays = 0;
 
     const categoryTotals: Record<string, { done: number; total: number }> = {};
     for (const g of goals) {
@@ -73,6 +75,11 @@ export function MiniProgressSheet({
 
       const hasDiary = entry.diaryText.trim().length > 0;
       if (hasDiary) diaryDays += 1;
+
+      if (entry.screenTimeHours !== null && Number.isFinite(entry.screenTimeHours)) {
+        screenSum += entry.screenTimeHours;
+        screenDays += 1;
+      }
 
       for (const g of goals) {
         if (g.hasPrayers) {
@@ -110,6 +117,9 @@ export function MiniProgressSheet({
       return { id: g.id, title: g.title, percent: pct };
     });
 
+    const avgScreenTime =
+      screenDays > 0 ? Math.round((screenSum / screenDays) * 10) / 10 : null;
+
     return {
       unlockedCount: unlocked.length,
       todayComp,
@@ -118,6 +128,7 @@ export function MiniProgressSheet({
       prayersDone,
       prayersPossible,
       diaryDays,
+      avgScreenTime,
       dailyList: dailyList.reverse(),
       categoryAverages,
     };
@@ -151,9 +162,20 @@ export function MiniProgressSheet({
           </p>
         </div>
 
-        <span className="font-mono text-xs text-muted-foreground">
-          {stats.diaryDays}/{stats.unlockedCount} diary
-        </span>
+        <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
+          {stats.avgScreenTime !== null && (
+            <span
+              className="inline-flex items-center gap-1"
+              title="Average daily phone screen time"
+            >
+              <Smartphone className="h-3 w-3" />
+              {stats.avgScreenTime}h avg
+            </span>
+          )}
+          <span>
+            {stats.diaryDays}/{stats.unlockedCount} diary
+          </span>
+        </div>
       </div>
 
       {/* 3 Compact Summary Tiles */}
@@ -322,7 +344,16 @@ export function MiniProgressSheet({
                   )}
                 </button>
 
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+                  {entry.screenTimeHours !== null && (
+                    <span
+                      className="inline-flex items-center gap-0.5 font-mono text-[11px] text-muted-foreground"
+                      title="Phone screen time"
+                    >
+                      <Smartphone className="h-3 w-3 opacity-70" />
+                      {entry.screenTimeHours}h
+                    </span>
+                  )}
                   <span className="font-mono text-[11px] text-muted-foreground">
                     {dayPrayers}/5
                   </span>

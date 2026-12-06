@@ -37,6 +37,14 @@ export function sanitizeISODate(input: string | null | undefined): string {
   return getTodayISODate();
 }
 
+export function sanitizeScreenTime(input: unknown): number | null {
+  if (input === null || input === undefined || input === "") return null;
+  const num = typeof input === "number" ? input : Number(input);
+  if (!Number.isFinite(num) || num < 0) return null;
+  const clamped = Math.min(24, Math.round(num * 10) / 10);
+  return clamped;
+}
+
 export function sanitizeNoteMode(input: unknown): NoteMode {
   if (input === "list" || input === "checkbox" || input === "paragraph") {
     return input;
@@ -234,6 +242,7 @@ export async function getJournalPayload(
           maghrib: saved.maghrib,
           isha: saved.isha,
         },
+        screenTimeHours: saved.screenTimeHours ?? null,
         completedTasks: asRecord<boolean>(saved.completedTasks),
         taskNotes: asRecord<string>(saved.taskNotes),
         diaryText: saved.diaryText,
@@ -253,6 +262,7 @@ export async function getJournalPayload(
           maghrib: false,
           isha: false,
         },
+        screenTimeHours: null,
         completedTasks: {},
         taskNotes: {},
         diaryText: "",
@@ -285,6 +295,7 @@ export interface UpsertEntryInput {
   dayNumber: number;
   todayISO: string;
   prayers: PrayerStatus;
+  screenTimeHours?: number | null;
   completedTasks: Record<string, boolean>;
   taskNotes: Record<string, string>;
   diaryText: string;
@@ -314,6 +325,8 @@ export async function upsertDailyEntry(
     throw new Error("FUTURE_LOCKED");
   }
 
+  const screenTimeHours = sanitizeScreenTime(input.screenTimeHours);
+
   const saved = await prisma.dailyEntry.upsert({
     where: {
       cycleId_dayNumber: {
@@ -330,6 +343,7 @@ export async function upsertDailyEntry(
       asr: Boolean(input.prayers.asr),
       maghrib: Boolean(input.prayers.maghrib),
       isha: Boolean(input.prayers.isha),
+      screenTimeHours,
       completedTasks: input.completedTasks,
       taskNotes: input.taskNotes,
       diaryText: input.diaryText,
@@ -341,6 +355,7 @@ export async function upsertDailyEntry(
       asr: Boolean(input.prayers.asr),
       maghrib: Boolean(input.prayers.maghrib),
       isha: Boolean(input.prayers.isha),
+      screenTimeHours,
       completedTasks: input.completedTasks,
       taskNotes: input.taskNotes,
       diaryText: input.diaryText,
@@ -359,6 +374,7 @@ export async function upsertDailyEntry(
       maghrib: saved.maghrib,
       isha: saved.isha,
     },
+    screenTimeHours: saved.screenTimeHours ?? null,
     completedTasks: asRecord<boolean>(saved.completedTasks),
     taskNotes: asRecord<string>(saved.taskNotes),
     diaryText: saved.diaryText,

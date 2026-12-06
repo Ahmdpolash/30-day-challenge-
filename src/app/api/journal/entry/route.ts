@@ -12,6 +12,7 @@ export async function PATCH(request: NextRequest) {
       dayNumber?: number;
       todayISO?: string;
       prayers?: PrayerStatus;
+      screenTimeHours?: number | null;
       completedTasks?: Record<string, boolean>;
       taskNotes?: Record<string, string>;
       diaryText?: string;
@@ -35,6 +36,7 @@ export async function PATCH(request: NextRequest) {
         maghrib: false,
         isha: false,
       },
+      screenTimeHours: body.screenTimeHours ?? null,
       completedTasks: body.completedTasks ?? {},
       taskNotes: body.taskNotes ?? {},
       diaryText: body.diaryText ?? "",

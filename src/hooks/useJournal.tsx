@@ -48,6 +48,7 @@ interface JournalContextValue {
   flushAllSaves: () => Promise<void>;
   togglePrayer: (dayNumber: number, prayerId: PrayerId) => void;
   toggleTask: (dayNumber: number, taskId: string) => void;
+  updateScreenTime: (dayNumber: number, hours: number | null) => void;
   updateTaskNote: (dayNumber: number, noteKey: string, value: string) => void;
   updateDiaryText: (dayNumber: number, value: string) => void;
   addTask: (categoryId: string, label: string) => Promise<void>;
@@ -244,6 +245,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             dayNumber: entry.dayNumber,
             todayISO: getTodayISODate(),
             prayers: entry.prayers,
+            screenTimeHours: entry.screenTimeHours,
             completedTasks: entry.completedTasks,
             taskNotes: entry.taskNotes,
             diaryText: entry.diaryText,
@@ -482,6 +484,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
               dayNumber: entry.dayNumber,
               todayISO: getTodayISODate(),
               prayers: entry.prayers,
+              screenTimeHours: entry.screenTimeHours,
               completedTasks: entry.completedTasks,
               taskNotes: entry.taskNotes,
               diaryText: entry.diaryText,
@@ -627,6 +630,20 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           },
         }),
         "toggle"
+      );
+    },
+    [mutateEntry]
+  );
+
+  const updateScreenTime = useCallback(
+    (dayNumber: number, hours: number | null) => {
+      mutateEntry(
+        dayNumber,
+        (entry) => ({
+          ...entry,
+          screenTimeHours: hours,
+        }),
+        "text"
       );
     },
     [mutateEntry]
@@ -999,6 +1016,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       flushAllSaves,
       togglePrayer,
       toggleTask,
+      updateScreenTime,
       updateTaskNote,
       updateDiaryText,
       addTask,
@@ -1030,6 +1048,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       flushAllSaves,
       togglePrayer,
       toggleTask,
+      updateScreenTime,
       updateTaskNote,
       updateDiaryText,
       addTask,
