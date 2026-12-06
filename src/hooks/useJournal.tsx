@@ -34,6 +34,7 @@ export interface NotePatch {
 interface JournalContextValue {
   data: JournalPayload | null;
   loading: boolean;
+  isFetching: boolean;
   error: string | null;
   saveState: SaveState;
   todayISO: string;
@@ -70,6 +71,11 @@ const JournalContext = createContext<JournalContextValue | null>(null);
 
 const SWR_CACHE_KEY = "notebook:swr-snapshot:v1";
 
+// Timing tuned for smooth real-time saving without per-character API spam
+const TEXT_DEBOUNCE_MS = 1100; // Wait 1.1s after pause in typing
+const TEXT_MAX_WAIT_MS = 5000; // Guarantee checkpoint every 5s during continuous writing
+const TOGGLE_COALESCE_MS = 260; // Batch rapid checkbox/prayer taps into 1 DB request
+
 function readSwrCache(): { todayISO: string; payload: JournalPayload } | null {
   if (typeof window === "undefined") return null;
   try {
@@ -93,6 +99,8 @@ function readSwrCache(): { todayISO: string; payload: JournalPayload } | null {
 
 function writeSwrCache(todayISO: string, payload: JournalPayload) {
   if (typeof window === "undefined") return;
+  // Never overwrite the live-cycle cache when browsing an archived past cycle
+  if (payload.activeCycle.id !== payload.latestCycleId) return;
   try {
     window.localStorage.setItem(
       SWR_CACHE_KEY,
@@ -132,22 +140,43 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
   const [todayISO, setTodayISO] = useState<string>("");
   const [data, setData] = useState<JournalPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [isFetching, setIsFetching] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
 
-  // Pending debounced entry saves keyed by `${cycleId}:${dayNumber}`
-  const pendingEntryTimersRef = useRef<
-    Map<string, ReturnType<typeof setTimeout>>
-  >(new Map());
+  // Monotonic fetch counter to prevent cycle-switch race conditions
+  const fetchSeqRef = useRef<number>(0);
+
+  // Entry save scheduler (debounce + maxWait + strict in-flight serialization)
+  const entryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
+  const entryMaxTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
   const pendingEntriesRef = useRef<Map<string, DailyEntry>>(new Map());
+  const inFlightEntriesRef = useRef<Set<string>>(new Set());
 
-  // Pending debounced note saves keyed by noteId
-  const pendingNoteTimersRef = useRef<
-    Map<string, ReturnType<typeof setTimeout>>
-  >(new Map());
+  // Note save scheduler (debounce + maxWait + strict in-flight serialization)
+  const noteTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
+  const noteMaxTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
   const pendingNotesRef = useRef<Map<string, NoteRecord>>(new Map());
+  const inFlightNotesRef = useRef<Set<string>>(new Set());
 
-  const activeCycleIdRef = useRef<string | null>(null);
+  const updateIdleSaveState = useCallback(() => {
+    const anyPending =
+      pendingEntriesRef.current.size > 0 ||
+      pendingNotesRef.current.size > 0 ||
+      inFlightEntriesRef.current.size > 0 ||
+      inFlightNotesRef.current.size > 0;
+    if (!anyPending) {
+      setSaveState("saved");
+    }
+  }, []);
 
   const setAndCacheData = useCallback(
     (
@@ -165,10 +194,45 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const persistEntryNow = useCallback(
-    async (entry: DailyEntry, currentTodayISO: string) => {
-      const key = `${entry.cycleId}:${entry.dayNumber}`;
+  const clearEntryTimers = useCallback((key: string) => {
+    const t = entryTimersRef.current.get(key);
+    if (t) {
+      clearTimeout(t);
+      entryTimersRef.current.delete(key);
+    }
+    const mt = entryMaxTimersRef.current.get(key);
+    if (mt) {
+      clearTimeout(mt);
+      entryMaxTimersRef.current.delete(key);
+    }
+  }, []);
+
+  const clearNoteTimers = useCallback((key: string) => {
+    const t = noteTimersRef.current.get(key);
+    if (t) {
+      clearTimeout(t);
+      noteTimersRef.current.delete(key);
+    }
+    const mt = noteMaxTimersRef.current.get(key);
+    if (mt) {
+      clearTimeout(mt);
+      noteMaxTimersRef.current.delete(key);
+    }
+  }, []);
+
+  const drainEntrySave = useCallback(
+    async (key: string) => {
+      clearEntryTimers(key);
+      if (inFlightEntriesRef.current.has(key)) {
+        // Already saving this key; when the current flight ends it will re-check pendingEntriesRef
+        return;
+      }
+
+      const entry = pendingEntriesRef.current.get(key);
+      if (!entry) return;
+
       pendingEntriesRef.current.delete(key);
+      inFlightEntriesRef.current.add(key);
       setSaveState("saving");
 
       try {
@@ -178,7 +242,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             cycleId: entry.cycleId,
             dayNumber: entry.dayNumber,
-            todayISO: currentTodayISO,
+            todayISO: getTodayISODate(),
             prayers: entry.prayers,
             completedTasks: entry.completedTasks,
             taskNotes: entry.taskNotes,
@@ -187,8 +251,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         });
 
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
         const saved = (await res.json()) as DailyEntry;
+
         setAndCacheData((prev) => {
           if (!prev || prev.activeCycle.id !== saved.cycleId) return prev;
           return {
@@ -203,18 +267,34 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             },
           };
         });
-        setSaveState("saved");
       } catch (err) {
         console.error("Failed to save entry:", err);
         setSaveState("error");
+      } finally {
+        inFlightEntriesRef.current.delete(key);
+        if (pendingEntriesRef.current.has(key)) {
+          // Newer edits arrived while previous request was in flight — flush cleanly in order
+          void drainEntrySave(key);
+        } else {
+          updateIdleSaveState();
+        }
       }
     },
-    [setAndCacheData]
+    [clearEntryTimers, setAndCacheData, updateIdleSaveState]
   );
 
-  const persistNoteNow = useCallback(
-    async (note: NoteRecord) => {
-      pendingNotesRef.current.delete(note.id);
+  const drainNoteSave = useCallback(
+    async (noteId: string) => {
+      clearNoteTimers(noteId);
+      if (inFlightNotesRef.current.has(noteId)) {
+        return;
+      }
+
+      const note = pendingNotesRef.current.get(noteId);
+      if (!note) return;
+
+      pendingNotesRef.current.delete(noteId);
+      inFlightNotesRef.current.add(noteId);
       setSaveState("saving");
 
       try {
@@ -244,176 +324,156 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             ),
           };
         });
-        setSaveState("saved");
       } catch (err) {
         console.error("Failed to save note:", err);
         setSaveState("error");
+      } finally {
+        inFlightNotesRef.current.delete(noteId);
+        if (pendingNotesRef.current.has(noteId)) {
+          void drainNoteSave(noteId);
+        } else {
+          updateIdleSaveState();
+        }
       }
     },
-    [setAndCacheData]
+    [clearNoteTimers, setAndCacheData, updateIdleSaveState]
   );
 
   const flushAllSaves = useCallback(async () => {
-    const today = getTodayISODate();
-    const promises: Promise<void>[] = [];
-
-    for (const [key, timer] of pendingEntryTimersRef.current.entries()) {
-      clearTimeout(timer);
-      pendingEntryTimersRef.current.delete(key);
-    }
-    for (const entry of pendingEntriesRef.current.values()) {
-      promises.push(persistEntryNow(entry, today));
-    }
-
-    for (const [key, timer] of pendingNoteTimersRef.current.entries()) {
-      clearTimeout(timer);
-      pendingNoteTimersRef.current.delete(key);
-    }
-    for (const note of pendingNotesRef.current.values()) {
-      promises.push(persistNoteNow(note));
-    }
-
-    if (promises.length > 0) {
-      await Promise.allSettled(promises);
-    }
-  }, [persistEntryNow, persistNoteNow]);
+    const entryKeys = Array.from(pendingEntriesRef.current.keys());
+    const noteKeys = Array.from(pendingNotesRef.current.keys());
+    await Promise.allSettled([
+      ...entryKeys.map((k) => drainEntrySave(k)),
+      ...noteKeys.map((k) => drainNoteSave(k)),
+    ]);
+  }, [drainEntrySave, drainNoteSave]);
 
   const scheduleEntrySave = useCallback(
-    (entry: DailyEntry, debounceMs: number) => {
-      const today = getTodayISODate();
+    (entry: DailyEntry, kind: "text" | "toggle") => {
       const key = `${entry.cycleId}:${entry.dayNumber}`;
-
-      const existingTimer = pendingEntryTimersRef.current.get(key);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-        pendingEntryTimersRef.current.delete(key);
-      }
-
-      if (debounceMs <= 0) {
-        void persistEntryNow(entry, today);
-        return;
-      }
-
       pendingEntriesRef.current.set(key, entry);
       setSaveState("saving");
-      const timer = setTimeout(() => {
-        pendingEntryTimersRef.current.delete(key);
-        const latest = pendingEntriesRef.current.get(key);
-        if (latest) {
-          void persistEntryNow(latest, getTodayISODate());
-        }
-      }, debounceMs);
 
-      pendingEntryTimersRef.current.set(key, timer);
+      const debounceMs =
+        kind === "toggle" ? TOGGLE_COALESCE_MS : TEXT_DEBOUNCE_MS;
+
+      const existing = entryTimersRef.current.get(key);
+      if (existing) clearTimeout(existing);
+
+      entryTimersRef.current.set(
+        key,
+        setTimeout(() => {
+          void drainEntrySave(key);
+        }, debounceMs)
+      );
+
+      if (kind === "text" && !entryMaxTimersRef.current.has(key)) {
+        entryMaxTimersRef.current.set(
+          key,
+          setTimeout(() => {
+            void drainEntrySave(key);
+          }, TEXT_MAX_WAIT_MS)
+        );
+      }
     },
-    [persistEntryNow]
+    [drainEntrySave]
   );
 
   const scheduleNoteSave = useCallback(
-    (note: NoteRecord, debounceMs: number) => {
-      const existingTimer = pendingNoteTimersRef.current.get(note.id);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-        pendingNoteTimersRef.current.delete(note.id);
-      }
-
-      if (debounceMs <= 0) {
-        void persistNoteNow(note);
-        return;
-      }
-
-      pendingNotesRef.current.set(note.id, note);
+    (note: NoteRecord, kind: "text" | "toggle") => {
+      const key = note.id;
+      pendingNotesRef.current.set(key, note);
       setSaveState("saving");
-      const timer = setTimeout(() => {
-        pendingNoteTimersRef.current.delete(note.id);
-        const latest = pendingNotesRef.current.get(note.id);
-        if (latest) {
-          void persistNoteNow(latest);
-        }
-      }, debounceMs);
 
-      pendingNoteTimersRef.current.set(note.id, timer);
+      const debounceMs =
+        kind === "toggle" ? TOGGLE_COALESCE_MS : TEXT_DEBOUNCE_MS;
+
+      const existing = noteTimersRef.current.get(key);
+      if (existing) clearTimeout(existing);
+
+      noteTimersRef.current.set(
+        key,
+        setTimeout(() => {
+          void drainNoteSave(key);
+        }, debounceMs)
+      );
+
+      if (kind === "text" && !noteMaxTimersRef.current.has(key)) {
+        noteMaxTimersRef.current.set(
+          key,
+          setTimeout(() => {
+            void drainNoteSave(key);
+          }, TEXT_MAX_WAIT_MS)
+        );
+      }
     },
-    [persistNoteNow]
+    [drainNoteSave]
   );
 
   const fetchJournal = useCallback(
     async (today: string, cycleId?: string) => {
+      const seq = ++fetchSeqRef.current;
+      setIsFetching(true);
       try {
         const payload = await requestJournalPayload(today, cycleId);
-        activeCycleIdRef.current = payload.activeCycle.id;
+        if (seq !== fetchSeqRef.current) return;
         setError(null);
         setAndCacheData(() => payload, today);
         setTodayISO(today);
       } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
         console.error("Failed to fetch journal:", err);
         setError("Could not connect to database. Please try again.");
       } finally {
-        setLoading(false);
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+          setIsFetching(false);
+        }
       }
     },
     [setAndCacheData]
   );
 
-  // Instant SWR hydrate + background fresh fetch from Neon + midnight date rollover
+  // Instant SWR hydrate + live Neon revalidation + midnight rollover + beacon flush
   useEffect(() => {
     let active = true;
     const initialToday = getTodayISODate();
+    const initialSeq = ++fetchSeqRef.current;
 
-    // Hydrate instantly from last synced snapshot if available (zero wait on repeat visits)
     const cached = readSwrCache();
     if (cached) {
       Promise.resolve().then(() => {
-        if (!active) return;
-        activeCycleIdRef.current = cached.payload.activeCycle.id;
+        if (!active || initialSeq !== fetchSeqRef.current) return;
         setTodayISO(initialToday);
         setData(cached.payload);
         setLoading(false);
+        setIsFetching(true);
       });
     }
 
-    // Always revalidate fresh truth from Neon PostgreSQL
     requestJournalPayload(initialToday)
       .then((payload) => {
-        if (!active) return;
-        activeCycleIdRef.current = payload.activeCycle.id;
+        if (!active || initialSeq !== fetchSeqRef.current) return;
         setError(null);
         setData(payload);
         setTodayISO(initialToday);
         writeSwrCache(initialToday, payload);
       })
       .catch((err) => {
-        if (!active) return;
+        if (!active || initialSeq !== fetchSeqRef.current) return;
         console.error("Failed to fetch journal:", err);
         if (!cached) {
           setError("Could not connect to database. Please try again.");
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    const checkDateRollover = () => {
-      const latestToday = getTodayISODate();
-      setTodayISO((prev) => {
-        if (prev && prev !== latestToday) {
-          requestJournalPayload(latestToday)
-            .then((payload) => {
-              if (!active) return;
-              activeCycleIdRef.current = payload.activeCycle.id;
-              setError(null);
-              setData(payload);
-              writeSwrCache(latestToday, payload);
-            })
-            .catch(() => {
-              // ignore transient error
-            });
+        if (active && initialSeq === fetchSeqRef.current) {
+          setLoading(false);
+          setIsFetching(false);
         }
-        return latestToday;
       });
-    };
 
-    const handleBeforeUnload = () => {
+    const flushViaBeacon = () => {
       for (const entry of pendingEntriesRef.current.values()) {
         const blob = new Blob(
           [
@@ -449,17 +509,47 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const checkDateRollover = () => {
+      if (document.visibilityState === "hidden") {
+        flushViaBeacon();
+        return;
+      }
+      const latestToday = getTodayISODate();
+      setTodayISO((prev) => {
+        if (prev && prev !== latestToday) {
+          const rolloverSeq = ++fetchSeqRef.current;
+          setIsFetching(true);
+          requestJournalPayload(latestToday)
+            .then((payload) => {
+              if (!active || rolloverSeq !== fetchSeqRef.current) return;
+              setError(null);
+              setData(payload);
+              writeSwrCache(latestToday, payload);
+            })
+            .catch(() => {
+              // ignore transient rollover error
+            })
+            .finally(() => {
+              if (active && rolloverSeq === fetchSeqRef.current) {
+                setIsFetching(false);
+              }
+            });
+        }
+        return latestToday;
+      });
+    };
+
     const interval = window.setInterval(checkDateRollover, 60_000);
     window.addEventListener("focus", checkDateRollover);
     document.addEventListener("visibilitychange", checkDateRollover);
-    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("beforeunload", flushViaBeacon);
 
     return () => {
       active = false;
       window.clearInterval(interval);
       window.removeEventListener("focus", checkDateRollover);
       document.removeEventListener("visibilitychange", checkDateRollover);
-      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("beforeunload", flushViaBeacon);
     };
   }, []);
 
@@ -484,7 +574,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     (
       dayNumber: number,
       updater: (prev: DailyEntry) => DailyEntry,
-      debounceMs: number
+      kind: "text" | "toggle"
     ) => {
       const timestamp = new Date().toISOString();
       setAndCacheData((prev) => {
@@ -495,7 +585,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           ...updater(existing),
           updatedAt: timestamp,
         };
-        scheduleEntrySave(updated, debounceMs);
+        scheduleEntrySave(updated, kind);
         return {
           ...prev,
           entries: {
@@ -519,7 +609,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             [prayerId]: !entry.prayers[prayerId],
           },
         }),
-        0
+        "toggle"
       );
     },
     [mutateEntry]
@@ -536,7 +626,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             [taskId]: !entry.completedTasks[taskId],
           },
         }),
-        0
+        "toggle"
       );
     },
     [mutateEntry]
@@ -555,7 +645,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           }
           return { ...entry, taskNotes: nextNotes };
         },
-        400
+        "text"
       );
     },
     [mutateEntry]
@@ -569,7 +659,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           ...entry,
           diaryText: value,
         }),
-        450
+        "text"
       );
     },
     [mutateEntry]
@@ -730,44 +820,59 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     async (startDate: string) => {
       if (!data) return;
       await flushAllSaves();
-      const today = getTodayISODate();
-      const res = await fetch("/api/journal/cycle", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cycleId: data.activeCycle.id,
-          startDate,
-          todayISO: today,
-        }),
-      });
-      if (!res.ok) return;
-      const updated = (await res.json()) as JournalPayload;
-      setAndCacheData(() => updated, today);
+      setIsFetching(true);
+      try {
+        const today = getTodayISODate();
+        const res = await fetch("/api/journal/cycle", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cycleId: data.activeCycle.id,
+            startDate,
+            todayISO: today,
+          }),
+        });
+        if (!res.ok) return;
+        const updated = (await res.json()) as JournalPayload;
+        setAndCacheData(() => updated, today);
+      } finally {
+        setIsFetching(false);
+      }
     },
     [data, flushAllSaves, setAndCacheData]
   );
 
   const startNewCycle = useCallback(async () => {
     await flushAllSaves();
-    const today = getTodayISODate();
-    const res = await fetch("/api/journal/cycle", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ todayISO: today }),
-    });
-    if (!res.ok) return;
-    const created = (await res.json()) as JournalPayload;
-    activeCycleIdRef.current = created.activeCycle.id;
-    setAndCacheData(() => created, today);
+    setIsFetching(true);
+    try {
+      const today = getTodayISODate();
+      const res = await fetch("/api/journal/cycle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ todayISO: today }),
+      });
+      if (!res.ok) return;
+      const created = (await res.json()) as JournalPayload;
+      setAndCacheData(() => created, today);
+    } finally {
+      setIsFetching(false);
+    }
   }, [flushAllSaves, setAndCacheData]);
 
-  // --- Notes CRUD (real-time PostgreSQL persistence) ---
+  // --- Notes CRUD ---
   const createNote = useCallback(
     async (mode: NoteMode = "paragraph"): Promise<NoteRecord | null> => {
       const initialItems: NoteItem[] =
         mode === "paragraph"
           ? []
-          : [{ id: `item_${Date.now().toString(36)}`, text: "", checked: false }];
+          : [
+              {
+                id: `item_${Date.now().toString(36)}`,
+                text: "",
+                checked: false,
+              },
+            ];
 
       setSaveState("saving");
       try {
@@ -817,7 +922,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           updatedAt: now,
         };
 
-        scheduleNoteSave(updated, immediate ? 0 : 400);
+        scheduleNoteSave(updated, immediate ? "toggle" : "text");
 
         return {
           ...prev,
@@ -832,11 +937,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
 
   const deleteNote = useCallback(
     async (noteId: string) => {
-      const pendingTimer = pendingNoteTimersRef.current.get(noteId);
-      if (pendingTimer) {
-        clearTimeout(pendingTimer);
-        pendingNoteTimersRef.current.delete(noteId);
-      }
+      clearNoteTimers(noteId);
       pendingNotesRef.current.delete(noteId);
 
       setAndCacheData((prev) => {
@@ -849,7 +950,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
 
       await fetch(`/api/notes/${noteId}`, { method: "DELETE" });
     },
-    [setAndCacheData]
+    [clearNoteTimers, setAndCacheData]
   );
 
   const entriesList = useMemo(() => {
@@ -884,6 +985,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     () => ({
       data,
       loading,
+      isFetching,
       error,
       saveState,
       todayISO,
@@ -914,6 +1016,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     [
       data,
       loading,
+      isFetching,
       error,
       saveState,
       todayISO,

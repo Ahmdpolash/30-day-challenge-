@@ -48,6 +48,7 @@ export function NotebookWorkspace() {
   const {
     data,
     loading,
+    isFetching,
     error,
     saveState,
     todayISO,
@@ -103,9 +104,30 @@ export function NotebookWorkspace() {
   );
   const entry = getEntry(selectedDay);
 
+  const handleSwitchTab = useCallback(
+    (nextTab: WorkspaceTab) => {
+      if (nextTab === activeTab) return;
+      void flushAllSaves();
+      setActiveTab(nextTab);
+    },
+    [activeTab, flushAllSaves]
+  );
+
+  const handleSelectCycle = useCallback(
+    async (cycleId: string) => {
+      await switchCycle(cycleId);
+      setDayNav({
+        day: cycleId === data?.latestCycleId ? null : 1,
+        direction: 1,
+      });
+    },
+    [switchCycle, data?.latestCycleId]
+  );
+
   const goToDay = useCallback(
     (nextDay: number) => {
       const clamped = Math.max(1, Math.min(maxAccessibleDay, nextDay));
+      void flushAllSaves();
       setDayNav((prev) => {
         const current = Math.min(
           maxAccessibleDay,
@@ -117,7 +139,7 @@ export function NotebookWorkspace() {
         };
       });
     },
-    [maxAccessibleDay, currentDayNumber]
+    [maxAccessibleDay, currentDayNumber, flushAllSaves]
   );
 
   // Keyboard arrow navigation between unlocked days when not typing
@@ -173,6 +195,13 @@ export function NotebookWorkspace() {
 
   return (
     <div className="min-h-screen flex flex-col overflow-x-hidden bg-background text-foreground">
+      {/* Slim indeterminate preloader line during background sync / cycle switch */}
+      {isFetching && (
+        <div className="fixed inset-x-0 top-0 z-50 h-[2px] overflow-hidden bg-transparent pointer-events-none">
+          <div className="top-fetch-bar h-full rounded-full bg-accent" />
+        </div>
+      )}
+
       {/* Slim sticky top bar */}
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md">
         <div className="mx-auto flex h-13 max-w-3xl items-center justify-between gap-2 px-3.5 sm:px-6">
@@ -191,7 +220,7 @@ export function NotebookWorkspace() {
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => handleSwitchTab(tab.id)}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
                     isActive
@@ -258,19 +287,33 @@ export function NotebookWorkspace() {
             </button>
           </div>
 
-          {/* Quiet theme toggle */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
-          >
-            {theme === "light" ? (
-              <Moon className="h-4 w-4" />
-            ) : (
-              <Sun className="h-4 w-4" />
+          {/* Quiet save indicator + theme toggle */}
+          <div className="flex items-center gap-1 shrink-0">
+            {saveState === "saving" && (
+              <span
+                title="Syncing to database..."
+                className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
+              />
             )}
-          </button>
+            {saveState === "error" && (
+              <span
+                title="Sync error — check connection"
+                className="h-1.5 w-1.5 rounded-full bg-red-500"
+              />
+            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+            >
+              {theme === "light" ? (
+                <Moon className="h-4 w-4" />
+              ) : (
+                <Sun className="h-4 w-4" />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -283,10 +326,7 @@ export function NotebookWorkspace() {
           {formatShortDate(data.activeCycle.endDate)}).{" "}
           <button
             type="button"
-            onClick={() => {
-              void switchCycle(data.latestCycleId);
-              setDayNav({ day: null, direction: 1 });
-            }}
+            onClick={() => void handleSelectCycle(data.latestCycleId)}
             className="font-medium text-accent hover:underline cursor-pointer"
           >
             Return to current cycle →
@@ -343,11 +383,16 @@ export function NotebookWorkspace() {
           <MiniProgressSheet
             entries={entriesList}
             goals={data.goals}
+            cycles={data.cycles}
+            activeCycle={data.activeCycle}
+            latestCycleId={data.latestCycleId}
             todayISO={todayISO}
             currentDayNumber={currentDayNumber}
+            isFetching={isFetching}
+            onSelectCycle={(cycleId) => void handleSelectCycle(cycleId)}
             onOpenDay={(day, targetTab = "goals") => {
               goToDay(day);
-              setActiveTab(targetTab);
+              handleSwitchTab(targetTab);
             }}
           />
         )}
@@ -366,7 +411,7 @@ export function NotebookWorkspace() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleSwitchTab(tab.id)}
                 className={cn(
                   "relative flex flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[10.5px] font-medium transition-colors cursor-pointer select-none",
                   isActive
