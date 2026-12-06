@@ -172,6 +172,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
   const [noteIdMap, setNoteIdMap] = useState<Record<string, string>>({});
 
   const fetchSeqRef = useRef<number>(0);
+  const lastSyncPullAtRef = useRef<number>(0);
+  const activeCycleIdRef = useRef<string | undefined>(undefined);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const maxWaitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -360,6 +362,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       try {
         const payload = await requestJournalPayload(today, cycleId);
         if (seq !== fetchSeqRef.current) return;
+        activeCycleIdRef.current = payload.activeCycle.id;
+        lastSyncPullAtRef.current = Date.now();
         setError(null);
         setAndCacheData(() => payload, today);
         setTodayISO(today);
@@ -469,31 +473,44 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const checkDateAndSync = () => {
+    const checkDateAndSync = (forcePull = false) => {
       if (document.visibilityState === "hidden") {
         flushViaBeacon();
         return;
       }
       const latestToday = getTodayISODate();
+      let dateChanged = false;
       setTodayISO((prev) => {
-        if (prev && prev !== latestToday && navigator.onLine) {
-          void fetchJournal(latestToday);
+        if (prev && prev !== latestToday) {
+          dateChanged = true;
         }
         return latestToday;
       });
-      if (navigator.onLine && getOfflineQueueCount() > 0) {
+
+      if (!navigator.onLine) return;
+
+      const msSinceLastPull = Date.now() - lastSyncPullAtRef.current;
+      // Pull fresh Neon DB state on date change or when returning to the app (throttled to 8s)
+      if (dateChanged || (forcePull && msSinceLastPull > 8_000)) {
+        void fetchJournal(
+          latestToday,
+          dateChanged ? undefined : activeCycleIdRef.current
+        );
+      } else if (getOfflineQueueCount() > 0) {
         void drainQueueToServer();
       }
     };
 
+    const onForeground = () => checkDateAndSync(true);
+
     const retryInterval = window.setInterval(() => {
-      checkDateAndSync();
+      checkDateAndSync(false);
     }, 30_000);
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
-    window.addEventListener("focus", checkDateAndSync);
-    document.addEventListener("visibilitychange", checkDateAndSync);
+    window.addEventListener("focus", onForeground);
+    document.addEventListener("visibilitychange", onForeground);
     window.addEventListener("beforeunload", flushViaBeacon);
 
     return () => {
@@ -501,8 +518,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       window.clearInterval(retryInterval);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
-      window.removeEventListener("focus", checkDateAndSync);
-      document.removeEventListener("visibilitychange", checkDateAndSync);
+      window.removeEventListener("focus", onForeground);
+      document.removeEventListener("visibilitychange", onForeground);
       window.removeEventListener("beforeunload", flushViaBeacon);
     };
   }, [drainQueueToServer, fetchJournal]);
