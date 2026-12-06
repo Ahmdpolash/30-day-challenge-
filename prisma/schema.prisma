@@ -1,0 +1,67 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Cycle {
+  id          String       @id @default(cuid())
+  cycleNumber Int          @unique
+  startDate   String       // YYYY-MM-DD local date
+  totalDays   Int          @default(30)
+  entries     DailyEntry[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([cycleNumber])
+}
+
+model GoalCategory {
+  id            String     @id @default(cuid())
+  title         String
+  sortOrder     Int        @default(0)
+  hasPrayers    Boolean    @default(false)
+  autoDiaryTask Boolean    @default(false)
+  tasks         GoalTask[]
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([sortOrder])
+}
+
+model GoalTask {
+  id         String       @id @default(cuid())
+  categoryId String
+  category   GoalCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  label      String
+  sortOrder  Int          @default(0)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([categoryId, sortOrder])
+}
+
+model DailyEntry {
+  id             String   @id @default(cuid())
+  cycleId        String
+  cycle          Cycle    @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  dayNumber      Int
+  date           String   // YYYY-MM-DD local date
+  fajr           Boolean  @default(false)
+  dhuhr          Boolean  @default(false)
+  asr            Boolean  @default(false)
+  maghrib        Boolean  @default(false)
+  isha           Boolean  @default(false)
+  completedTasks Json     @default("{}")
+  taskNotes      Json     @default("{}")
+  diaryText      String   @default("")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([cycleId, dayNumber])
+  @@index([date])
+}
+

@@ -1,0 +1,389 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  BarChart2,
+  BookOpen,
+  Calendar,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  Moon,
+  RefreshCw,
+  Sun,
+} from "lucide-react";
+import { useJournal } from "@/hooks/useJournal";
+import { useTheme } from "@/components/layout/ThemeProvider";
+import {
+  formatDayNumber,
+  formatShortDate,
+  getDayTemporalStatus,
+} from "@/lib/dates";
+import { GoalsSheet } from "@/components/workspace/GoalsSheet";
+import { DiaryPage } from "@/components/workspace/DiaryPage";
+import { MiniProgressSheet } from "@/components/workspace/MiniProgressSheet";
+import { DayPickerDialog } from "@/components/workspace/DayPickerDialog";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+type WorkspaceTab = "goals" | "diary" | "progress";
+
+const TABS: {
+  id: WorkspaceTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "goals", label: "Goals", icon: CheckSquare },
+  { id: "diary", label: "Diary", icon: BookOpen },
+  { id: "progress", label: "Progress", icon: BarChart2 },
+];
+
+export function NotebookWorkspace() {
+  const {
+    data,
+    loading,
+    error,
+    saveState,
+    todayISO,
+    currentDayNumber,
+    entriesList,
+    isViewingArchivedCycle,
+    getEntry,
+    reload,
+    switchCycle,
+    togglePrayer,
+    toggleTask,
+    updateTaskNote,
+    updateDiaryText,
+    addTask,
+    renameTask,
+    deleteTask,
+    addCategory,
+    renameCategory,
+    deleteCategory,
+  } = useJournal();
+  const { theme, toggleTheme } = useTheme();
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("goals");
+  const [dayNav, setDayNav] = useState<{
+    day: number | null;
+    direction: number;
+  }>({ day: null, direction: 1 });
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const totalDays = data?.activeCycle.totalDays ?? 30;
+
+  // Strictly lock future dates: max accessible day is today (never future dates)
+  const maxAccessibleDay = useMemo(() => {
+    if (!todayISO || entriesList.length === 0) return 1;
+    let maxDay = 1;
+    for (const item of entriesList) {
+      if (getDayTemporalStatus(item.date, todayISO) !== "upcoming") {
+        maxDay = Math.max(maxDay, item.dayNumber);
+      }
+    }
+    return Math.min(totalDays, maxDay);
+  }, [entriesList, todayISO, totalDays]);
+
+  // If dayNav.day is null, automatically tracks currentDayNumber (auto-flips on date change!)
+  const selectedDay = Math.max(
+    1,
+    Math.min(maxAccessibleDay, dayNav.day ?? currentDayNumber)
+  );
+  const entry = getEntry(selectedDay);
+
+  const goToDay = useCallback(
+    (nextDay: number) => {
+      const clamped = Math.max(1, Math.min(maxAccessibleDay, nextDay));
+      setDayNav((prev) => {
+        const current = Math.min(
+          maxAccessibleDay,
+          prev.day ?? currentDayNumber
+        );
+        return {
+          day: clamped === currentDayNumber ? null : clamped,
+          direction: clamped >= current ? 1 : -1,
+        };
+      });
+    },
+    [maxAccessibleDay, currentDayNumber]
+  );
+
+  // Keyboard arrow navigation between unlocked days when not typing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey || pickerOpen) return;
+
+      if (e.key === "ArrowLeft" && selectedDay > 1) {
+        goToDay(selectedDay - 1);
+      } else if (e.key === "ArrowRight" && selectedDay < maxAccessibleDay) {
+        goToDay(selectedDay + 1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedDay, maxAccessibleDay, pickerOpen, goToDay]);
+
+  if (loading && !data) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-background px-6">
+        <div className="w-full max-w-2xl space-y-4">
+          <div className="h-6 w-40 rounded bg-surface-subtle animate-pulse" />
+          <div className="rounded-2xl border border-border bg-surface p-6 space-y-3">
+            <div className="h-5 w-32 rounded bg-surface-subtle animate-pulse" />
+            <div className="h-10 w-full rounded bg-surface-subtle/70 animate-pulse" />
+            <div className="h-10 w-full rounded bg-surface-subtle/70 animate-pulse" />
+            <div className="h-10 w-3/4 rounded bg-surface-subtle/70 animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !data || !entry) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-background px-6 text-center space-y-4">
+        <p className="text-sm text-muted-foreground">
+          {error ?? "Unable to load your notebook."}
+        </p>
+        <Button size="sm" onClick={() => void reload()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          Retry
+        </Button>
+      </div>
+    );
+  }
+
+  const isNextLocked =
+    selectedDay >= maxAccessibleDay && selectedDay < totalDays;
+
+  return (
+    <div className="min-h-screen flex flex-col overflow-x-hidden bg-background text-foreground">
+      {/* Slim sticky top bar */}
+      <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md">
+        <div className="mx-auto flex h-13 max-w-3xl items-center justify-between gap-2 px-3.5 sm:px-6">
+          {/* Desktop 3-tab switch */}
+          <div
+            role="tablist"
+            aria-label="Workspace view"
+            className="hidden md:inline-flex shrink-0 items-center rounded-lg border border-border bg-surface p-0.5"
+          >
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+                    isActive
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Mobile brand mark on left */}
+          <span className="md:hidden text-xs font-semibold tracking-tight text-foreground">
+            C{formatDayNumber(data.activeCycle.cycleNumber)} Reset
+          </span>
+
+          {/* Compact day pager + 30-day picker trigger */}
+          <div className="flex items-center gap-0.5 min-w-0">
+            <button
+              type="button"
+              disabled={selectedDay <= 1}
+              onClick={() => goToDay(selectedDay - 1)}
+              aria-label="Previous day"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+              title="Open 30-day calendar & cycles"
+            >
+              <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span className="font-mono whitespace-nowrap">
+                Day {formatDayNumber(selectedDay)}
+              </span>
+              <span className="text-muted-foreground whitespace-nowrap">
+                · {formatShortDate(entry.date)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={selectedDay >= maxAccessibleDay}
+              onClick={() => goToDay(selectedDay + 1)}
+              aria-label={
+                isNextLocked
+                  ? "Future date locked until tomorrow"
+                  : "Next day"
+              }
+              title={isNextLocked ? "Locked until tomorrow" : "Next day"}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {isNextLocked ? (
+                <Lock className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+
+          {/* Quiet theme toggle */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle theme"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+          >
+            {theme === "light" ? (
+              <Moon className="h-4 w-4" />
+            ) : (
+              <Sun className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Archived cycle notice bar when viewing a completed past cycle */}
+      {isViewingArchivedCycle && (
+        <div className="border-b border-border bg-surface-subtle/60 px-4 py-2 text-center text-xs text-foreground-secondary">
+          Viewing archived{" "}
+          <strong>Cycle {formatDayNumber(data.activeCycle.cycleNumber)}</strong>{" "}
+          ({formatShortDate(data.activeCycle.startDate)} –{" "}
+          {formatShortDate(data.activeCycle.endDate)}).{" "}
+          <button
+            type="button"
+            onClick={() => {
+              void switchCycle(data.latestCycleId);
+              setDayNav({ day: null, direction: 1 });
+            }}
+            className="font-medium text-accent hover:underline cursor-pointer"
+          >
+            Return to current cycle →
+          </button>
+        </div>
+      )}
+
+      {/* Main content */}
+      <main className="flex-1 px-3.5 pt-5 pb-28 sm:px-6 sm:pt-8 md:pb-12">
+        {activeTab === "goals" ? (
+          <GoalsSheet
+            entry={entry}
+            goals={data.goals}
+            todayISO={todayISO}
+            onTogglePrayer={(prayerId) => togglePrayer(selectedDay, prayerId)}
+            onToggleTask={(taskId) => toggleTask(selectedDay, taskId)}
+            onUpdateTaskNote={(noteKey, value) =>
+              updateTaskNote(selectedDay, noteKey, value)
+            }
+            onAddTask={(catId, label) => void addTask(catId, label)}
+            onRenameTask={(catId, taskId, label) =>
+              void renameTask(catId, taskId, label)
+            }
+            onDeleteTask={(catId, taskId) => void deleteTask(catId, taskId)}
+            onAddCategory={(title) => void addCategory(title)}
+            onRenameCategory={(catId, title) =>
+              void renameCategory(catId, title)
+            }
+            onDeleteCategory={(catId) => void deleteCategory(catId)}
+            onOpenDiary={() => setActiveTab("diary")}
+          />
+        ) : activeTab === "diary" ? (
+          <DiaryPage
+            entry={entry}
+            allEntries={entriesList}
+            todayISO={todayISO}
+            totalDays={totalDays}
+            maxAccessibleDay={maxAccessibleDay}
+            turnDirection={dayNav.direction}
+            saveState={saveState}
+            onChangeText={(value) => updateDiaryText(selectedDay, value)}
+            onSelectDay={goToDay}
+          />
+        ) : (
+          <MiniProgressSheet
+            entries={entriesList}
+            goals={data.goals}
+            todayISO={todayISO}
+            currentDayNumber={currentDayNumber}
+            onOpenDay={(day, targetTab = "goals") => {
+              goToDay(day);
+              setActiveTab(targetTab);
+            }}
+          />
+        )}
+      </main>
+
+      {/* Apple iOS-style floating liquid glass bottom navbar (mobile only) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 md:hidden pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="apple-glass-dock flex items-center gap-1 rounded-full p-1.5">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "relative flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors cursor-pointer select-none",
+                  isActive
+                    ? "text-accent"
+                    : "text-foreground-secondary/80 hover:text-foreground"
+                )}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="apple-glass-pill"
+                    transition={{
+                      type: "spring",
+                      stiffness: 420,
+                      damping: 32,
+                    }}
+                    className="apple-glass-pill absolute inset-0 rounded-full"
+                  />
+                )}
+                <Icon className="relative z-10 h-4 w-4" />
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <DayPickerDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        selectedDay={selectedDay}
+        onSelectDay={goToDay}
+      />
+    </div>
+  );
+}

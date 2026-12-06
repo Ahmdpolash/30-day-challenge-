@@ -1,0 +1,257 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #f2eee6;
+  --surface: #fcfbf8;
+  --surface-subtle: #e9e3d8;
+  --foreground: #1d1b18;
+  --foreground-secondary: #4a453e;
+  --muted-foreground: #7a7368;
+  --border: #e0d9cc;
+  --border-strong: #ccc3b3;
+  --accent: #2c5a4c;
+  --accent-hover: #22473c;
+  --accent-soft: #e6f0ec;
+  --accent-foreground: #ffffff;
+
+  /* Realistic physical diary paper tokens */
+  --paper-bg: #fdfaf1;
+  --paper-line: rgba(124, 142, 162, 0.25);
+  --paper-margin: rgba(196, 108, 98, 0.34);
+  --paper-spine-dark: rgba(54, 42, 28, 0.14);
+  --paper-spine-mid: rgba(54, 42, 28, 0.05);
+  --paper-edge: #f3ecde;
+  --paper-border: #e2d8c5;
+  --paper-ink: #221e19;
+  --paper-curl-back: #efe7d6;
+}
+
+.dark {
+  --background: #100f0d;
+  --surface: #191715;
+  --surface-subtle: #24211e;
+  --foreground: #ece8e0;
+  --foreground-secondary: #c5beb3;
+  --muted-foreground: #8f887e;
+  --border: #2a2622;
+  --border-strong: #3b3530;
+  --accent: #73a897;
+  --accent-hover: #86b8a8;
+  --accent-soft: #1d2d28;
+  --accent-foreground: #0f1614;
+
+  /* Dark notebook paper tokens */
+  --paper-bg: #1c1a17;
+  --paper-line: rgba(182, 175, 162, 0.12);
+  --paper-margin: rgba(198, 114, 104, 0.24);
+  --paper-spine-dark: rgba(0, 0, 0, 0.45);
+  --paper-spine-mid: rgba(0, 0, 0, 0.16);
+  --paper-edge: #151311;
+  --paper-border: #2e2a25;
+  --paper-ink: #e9e4da;
+  --paper-curl-back: #25221d;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-foreground: var(--foreground);
+  --color-foreground-secondary: var(--foreground-secondary);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --font-sans: var(--font-inter), var(--font-hind-siliguri), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-newsreader), var(--font-tiro-bangla), ui-serif, Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: var(--accent-soft);
+  color: var(--foreground);
+}
+
+/* 3D Perspective Book Stage */
+.diary-book-stage {
+  position: relative;
+  perspective: 2200px;
+  perspective-origin: 45% 50%;
+}
+
+/* Static stacked paper stack resting underneath the animated turning sheet */
+.diary-book-stack {
+  position: relative;
+  border-radius: 3px 6px 6px 3px;
+  background-color: var(--paper-bg);
+  box-shadow:
+    3px 3px 0 -1px var(--paper-edge),
+    3px 3px 0 0 var(--paper-border),
+    6px 6px 0 -1px var(--paper-edge),
+    6px 6px 0 0 var(--paper-border),
+    9px 9px 0 -1px var(--paper-edge),
+    9px 9px 0 0 var(--paper-border),
+    0 20px 38px -22px rgba(28, 20, 12, 0.3);
+}
+
+/* Individual physical paper sheet */
+.diary-sheet {
+  position: relative;
+  border-radius: 3px 6px 6px 3px;
+  background-color: var(--paper-bg);
+  color: var(--paper-ink);
+  border: 1px solid var(--paper-border);
+  backface-visibility: hidden;
+  transform-style: preserve-3d;
+  /* Realistic left book-spine curvature shading */
+  background-image: linear-gradient(
+    to right,
+    var(--paper-spine-dark) 0px,
+    var(--paper-spine-mid) 14px,
+    transparent 34px
+  );
+}
+
+/* Horizontal ruled lines locked strictly to 36px for clean Bangla + English alignment */
+.diary-ruled {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 35px,
+    var(--paper-line) 35px,
+    var(--paper-line) 36px
+  );
+  background-position: 0 0;
+  background-size: 100% 36px;
+}
+
+/* Base diary writing surface */
+.diary-textarea {
+  line-height: 36px;
+  color: var(--paper-ink);
+  caret-color: var(--accent);
+}
+
+/* 4 Curated Bangla + English Diary Font Presets */
+.diary-font-classic {
+  font-family: var(--font-newsreader), var(--font-tiro-bangla), ui-serif, Georgia, serif;
+  font-size: 17.5px;
+}
+
+.diary-font-handwritten {
+  font-family: var(--font-kalam), var(--font-atma), cursive;
+  font-size: 17.5px;
+  letter-spacing: 0.01em;
+}
+
+.diary-font-clean {
+  font-family: var(--font-inter), var(--font-hind-siliguri), ui-sans-serif, sans-serif;
+  font-size: 16.5px;
+}
+
+.diary-font-editorial {
+  font-family: var(--font-lora), var(--font-noto-bengali), ui-serif, Georgia, serif;
+  font-size: 16.5px;
+}
+
+/* Subtle tactile dog-ear page corner curl on bottom-right hover */
+.diary-corner-curl {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.diary-corner-curl::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 18px 18px;
+  border-color: transparent transparent var(--background) transparent;
+  transition: border-width 200ms ease;
+}
+
+.diary-corner-curl::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  background: linear-gradient(
+    135deg,
+    var(--paper-curl-back) 48%,
+    rgba(0, 0, 0, 0.08) 50%,
+    transparent 52%
+  );
+  box-shadow: -2px -2px 5px rgba(0, 0, 0, 0.08);
+  border-top-left-radius: 3px;
+  transition: width 200ms ease, height 200ms ease, box-shadow 200ms ease;
+}
+
+.diary-corner-curl:hover::before {
+  border-width: 0 0 32px 32px;
+}
+
+.diary-corner-curl:hover::after {
+  width: 32px;
+  height: 32px;
+  box-shadow: -4px -4px 10px rgba(0, 0, 0, 0.14);
+}
+
+/* Apple-style frosted liquid glass floating mobile dock */
+.apple-glass-dock {
+  background: rgba(252, 250, 246, 0.72);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow:
+    0 12px 32px -10px rgba(24, 19, 14, 0.22),
+    0 2px 8px -2px rgba(24, 19, 14, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(180, 170, 155, 0.2);
+}
+
+.dark .apple-glass-dock {
+  background: rgba(28, 26, 23, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 14px 36px -10px rgba(0, 0, 0, 0.65),
+    0 2px 10px -2px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.apple-glass-pill {
+  background: rgba(44, 90, 76, 0.13);
+  border: 1px solid rgba(44, 90, 76, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.dark .apple-glass-pill {
+  background: rgba(115, 168, 151, 0.18);
+  border: 1px solid rgba(115, 168, 151, 0.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}

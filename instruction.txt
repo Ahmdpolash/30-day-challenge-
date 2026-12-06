@@ -1,0 +1,257 @@
+# Project: 30-Day Personal Reset Journal
+
+Build a professional, minimal, personal web application for tracking my 30-day self-improvement journey.
+
+## 1. Project Vision
+
+This is a private, single-user productivity and journaling application designed around my personal 30-day reset challenge.
+
+The experience should feel like a combination of a daily planner, habit tracker, calendar and personal diary.
+
+Every day should have its own dedicated journal page, automatically generated based on the current date. I should be able to see what I need to accomplish, mark completed activities, record my daily experiences and reflect on my progress.
+
+The application should encourage consistency, discipline and self-awareness.
+
+**Important:** This is a real personal productivity tool, not a generic SaaS dashboard.
+
+## 2. My 9 Core Goals
+
+Organize the application around these nine categories:
+
+### 01. Spiritual Discipline
+- Perform all five daily prayers.
+- Try to pray on time.
+- Read the Quran.
+
+### 02. Physical Health & Diet
+- Maintain a healthy diet.
+- Eat regularly and nutritiously.
+- Drink enough water.
+- Focus on healthy weight gain.
+
+### 03. Exercise
+- Exercise for at least 30 minutes.
+- Walking, push-ups, squats, planks and other exercises.
+
+### 04. Skill Development & Research
+- Learn and improve technical skills.
+- Research new technologies and industry trends.
+- Build practical projects.
+- Improve English communication.
+
+### 05. Career Development
+- Apply for relevant jobs.
+- Hunt for freelance clients.
+- Improve portfolio and GitHub.
+- Practice technical interviews.
+- Build professional connections.
+
+### 06. Screen-time Management
+- Reduce unnecessary social media usage.
+- Avoid excessive scrolling.
+- Use screen time intentionally.
+
+### 07. Destiny & Future Planning
+- Reflect on my long-term future.
+- Evaluate my career direction.
+- Think about financial independence.
+- Define long-term personal goals.
+
+### 08. Self-improvement & Personality Development
+- Become a better listener.
+- Improve observation skills.
+- Learn manners and etiquette.
+- Become a better public speaker.
+- Practice pronunciation and articulation.
+- Improve body language and eye contact.
+- Develop emotional intelligence.
+- Practice meaningful conversations.
+- Improve critical thinking.
+
+### 09. Daily Journaling & Self-accountability
+- Document daily experiences.
+- Record achievements and failures.
+- Identify lessons learned.
+- Reflect on personal growth.
+- Plan the next day.
+
+## 3. Main Application Structure
+
+### A. Dashboard
+The homepage should provide an overview of my 30-day journey.
+
+Display:
+- Current day (e.g. Day 05 of 30).
+- Overall journey progress.
+- Today's completion percentage.
+- Today's date and weekday.
+- Quick access to today's journal.
+- Recent journal entries.
+- A simple overview of my nine goals.
+
+Keep it minimal and informative.
+
+### B. Calendar / Daily Diary
+
+This is the most important feature.
+
+Create a calendar-style interface showing all 30 days of my challenge.
+
+Each day should have an individual journal page.
+
+For example:
+- Day 01 — December 5
+- Day 02 — December 6
+- Day 03 — December 7
+
+Automatically generate the 30 daily entries based on the challenge start date.
+
+Each day should have:
+1. Date and day number.
+2. Daily progress indicator.
+3. Nine goal categories.
+4. Individual completion checkboxes.
+5. Daily notes and experiences.
+6. Previous day / Next day navigation.
+
+The daily navigation should feel like turning pages in a diary.
+
+Past entries should remain accessible, and I should be able to revisit and edit them.
+
+Future days should show as upcoming rather than pretending they have already been completed.
+
+### C. Daily Task Tracking
+
+Each daily page should display my nine goals as organized sections.
+
+I should be able to:
+- Mark individual activities as complete.
+- Unmark completed activities.
+- Add short notes under each category.
+- See which goals I haven't worked on yet.
+- View the daily completion percentage.
+
+For prayer tracking, provide five separate checkboxes:
+Fajr, Dhuhr, Asr, Maghrib and Isha.
+
+Do not force every goal into a binary checkbox. Some activities need text-based reflections or notes.
+
+### D. Daily Reflection / Journal Editor
+
+At the bottom of every daily page, provide a distraction-free writing area.
+
+Include these prompts:
+
+- How was my day?
+- What did I accomplish?
+- What went wrong?
+- What did I learn today?
+- What did I observe about myself or others?
+- What am I grateful for?
+- What should I improve tomorrow?
+
+Allow me to write freely without restrictions.
+
+### E. Progress & Statistics
+
+Create a simple progress overview with:
+- Total completed days.
+- Overall task completion.
+- Prayer consistency.
+- Exercise consistency.
+- Skill development consistency.
+- Career activity.
+- Daily journaling consistency.
+
+Use simple charts and visual indicators only where they provide useful information.
+
+## 4. Design Direction
+
+I want a professional, premium, minimal interface.
+
+Design inspiration:
+- Linear
+- Notion
+- Things 3
+- Modern digital journals
+
+Visual direction:
+- Clean typography.
+- Neutral color palette.
+- Warm off-white or subtle dark backgrounds.
+- Excellent spacing and alignment.
+- Subtle borders.
+- Minimal shadows.
+- Restrained accent colors.
+- Smooth but subtle interactions.
+
+Avoid:
+- Generic AI-generated dashboard aesthetics.
+- Excessive gradients.
+- Glassmorphism everywhere.
+- Unnecessary cards.
+- Huge decorative headings.
+- Random motivational quotes.
+- Emojis everywhere.
+- Unnecessary animations.
+- Overcomplicated navigation.
+
+The interface should feel calm, focused and personal.
+
+Make it fully responsive for desktop and mobile.
+
+## 5. Technical Requirements — Frontend First
+
+Start with frontend development only.
+
+Preferred stack:
+- Next.js (App Router)
+- TypeScript
+- Tailwind CSS
+- shadcn/ui
+- Lucide icons
+-framer motion if needed
+
+For this first phase:
+- Use realistic sample data or local mock data.
+- Use localStorage temporarily if necessary for interactive frontend demonstrations.
+- Build reusable components.
+- Keep the architecture ready for future backend integration.
+- Separate data models, UI components and business logic.
+- Do not implement authentication or database integration yet.
+
+Do not build unnecessary backend infrastructure during this phase.
+
+## 6. Future Backend Compatibility
+
+Eventually, I want to store all my daily journal entries permanently.
+
+Prepare the architecture for future integration with:
+- PostgreSQL
+- Prisma ORM
+
+Each daily entry should eventually store:
+- Date and day number.
+- Completion status of individual activities.
+- Category-specific notes.
+- Daily journal content.
+- Daily reflections.
+- Creation and update timestamps.
+
+Avoid designing the frontend in a way that makes backend integration difficult.
+
+## 7. Development Instructions
+
+Before coding:
+1. Understand the complete concept.
+2. Plan the application structure.
+3. Define the reusable components and data models.
+4. Design the dashboard and daily journal experience.
+
+Then implement the frontend.
+
+Prioritize the actual daily journal experience over decorative dashboard elements.
+
+The final result should feel like a real, thoughtfully designed personal tool that I would genuinely want to open every morning and every night for the next 30 days.
+
+**Build a working application, not just a static UI mockup.**
