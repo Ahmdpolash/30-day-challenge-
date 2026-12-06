@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { sendPushToAllDevices } from "@/lib/server/push";
-import { normalizeNoteItems } from "@/lib/server/journal-service";
 import { diffDays } from "@/lib/dates";
 
 function getLocalDateAndHour(now: Date, offsetMinutes: number): {
@@ -56,21 +55,10 @@ export async function GET(request: NextRequest) {
     });
 
     for (const note of dueNotes) {
-      const items = normalizeNoteItems(note.items);
-      const bodyPreview =
-        note.mode === "paragraph"
-          ? note.content.trim().slice(0, 120)
-          : items
-              .filter((i) => i.text.trim().length > 0 && !i.checked)
-              .slice(0, 3)
-              .map((i) => `• ${i.text.trim()}`)
-              .join(" ");
-
+      // Keep lock-screen notifications private (no sensitive note content exposed) and in Bangla
       const res = await sendPushToAllDevices({
-        title: note.title.trim()
-          ? `Sabr Reminder · ${note.title.trim()}`
-          : "Sabr · Note Reminder",
-        body: bodyPreview || "Open your note in Sabr.",
+        title: "সবর · রিমাইন্ডার",
+        body: "আপনার সেট করা একটি রিমাইন্ডারের সময় হয়েছে। অ্যাপ খুলে দেখে নিন।",
         url: "/?tab=notes",
         tag: `sabr-note-${note.id}`,
       });
@@ -153,10 +141,10 @@ export async function GET(request: NextRequest) {
           if (needsReminder) {
             const isFinalNudge = currentSlot === 23;
             const res = await sendPushToAllDevices({
-              title: "Sabr · صبر",
+              title: "সবর · দৈনিক আপডেট",
               body: isFinalNudge
-                ? "Before 12:00 AM — take a quiet minute to log today's goals & diary."
-                : "Esha time has passed — you haven't logged today's daily update yet.",
+                ? "রাত ১২টার আগে আজকের আপডেটটি সম্পন্ন করে নিন।"
+                : "আজকের দৈনিক আপডেট এখনো দেওয়া হয়নি। একটু সময় নিয়ে আপডেট করে নিন।",
               url: "/",
               tag: `sabr-nightly-${todayLocal}`,
             });

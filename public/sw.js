@@ -98,8 +98,8 @@ self.addEventListener("fetch", (event) => {
 // Web Push notification handler (fires even when app/browser is closed)
 self.addEventListener("push", (event) => {
   let payload = {
-    title: "Sabr · صبر",
-    body: "You have a reminder.",
+    title: "সবর · রিমাইন্ডার",
+    body: "আপনার একটি নতুন রিমাইন্ডার আছে।",
     url: "/",
     tag: "sabr-reminder",
   };

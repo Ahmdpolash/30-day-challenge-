@@ -8,8 +8,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await sendPushToAllDevices({
-      title: "Sabr · صبر",
-      body: "Notifications are active on this device. Reminders will arrive on time.",
+      title: "সবর · নোটিফিকেশন চালু হয়েছে",
+      body: "আপনার রিমাইন্ডারগুলো এখন থেকে সময়মতো এখানে চলে আসবে।",
       url: "/",
       tag: "sabr-test",
     });
