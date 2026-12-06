@@ -114,3 +114,17 @@ model AppSecurity {
   updatedAt    DateTime @updatedAt
 }
 
+model VaultFile {
+  id        String   @id @default(cuid())
+  title     String
+  category  String   @default("id") // "id" | "career" | "personal" | "other"
+  fileName  String
+  mimeType  String
+  sizeBytes Int
+  data      Bytes
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+}
+

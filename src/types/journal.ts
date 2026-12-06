@@ -76,3 +76,16 @@ export interface JournalPayload {
   entries: Record<number, DailyEntry>;
   notes: NoteRecord[];
 }
+
+export type VaultCategory = "id" | "career" | "personal" | "other";
+
+export interface VaultFileMeta {
+  id: string;
+  title: string;
+  category: VaultCategory;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  updatedAt: string;
+}

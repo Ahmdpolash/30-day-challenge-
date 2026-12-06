@@ -419,6 +419,7 @@ export function NotebookWorkspace() {
             notes={notes}
             noteIdMap={noteIdMap}
             saveState={saveState}
+            isOnline={isOnline}
             onCreateNote={createNote}
             onUpdateNote={updateNote}
             onDeleteNote={deleteNote}
