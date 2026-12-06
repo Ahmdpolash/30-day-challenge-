@@ -70,6 +70,8 @@ export function toNoteRecord(n: {
   content: string;
   items: Prisma.JsonValue;
   pinned: boolean;
+  reminderAt: Date | null;
+  reminderSent: boolean;
   createdAt: Date;
   updatedAt: Date;
 }): NoteRecord {
@@ -80,6 +82,8 @@ export function toNoteRecord(n: {
     content: n.content,
     items: normalizeNoteItems(n.items),
     pinned: n.pinned,
+    reminderAt: n.reminderAt ? n.reminderAt.toISOString() : null,
+    reminderSent: n.reminderSent,
     createdAt: n.createdAt.toISOString(),
     updatedAt: n.updatedAt.toISOString(),
   };

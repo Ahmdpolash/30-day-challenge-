@@ -23,6 +23,7 @@ export async function PATCH(
       content?: string;
       items?: unknown;
       pinned?: boolean;
+      reminderAt?: string | null;
     };
 
     const updateData: Prisma.NoteUpdateInput = {};
@@ -35,6 +36,18 @@ export async function PATCH(
       ) as unknown as Prisma.InputJsonValue;
     }
     if (typeof body.pinned === "boolean") updateData.pinned = body.pinned;
+    if (body.reminderAt !== undefined) {
+      if (body.reminderAt === null || body.reminderAt === "") {
+        updateData.reminderAt = null;
+        updateData.reminderSent = false;
+      } else if (
+        typeof body.reminderAt === "string" &&
+        !Number.isNaN(Date.parse(body.reminderAt))
+      ) {
+        updateData.reminderAt = new Date(body.reminderAt);
+        updateData.reminderSent = false;
+      }
+    }
 
     const updated = await prisma.note.update({
       where: { id },

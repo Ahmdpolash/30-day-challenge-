@@ -67,16 +67,40 @@ model DailyEntry {
 }
 
 model Note {
-  id        String   @id @default(cuid())
-  title     String   @default("")
-  mode      String   @default("paragraph") // "paragraph" | "list" | "checkbox"
-  content   String   @default("")
-  items     Json     @default("[]")
-  pinned    Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String    @id @default(cuid())
+  title        String    @default("")
+  mode         String    @default("paragraph") // "paragraph" | "list" | "checkbox"
+  content      String    @default("")
+  items        Json      @default("[]")
+  pinned       Boolean   @default(false)
+  reminderAt   DateTime?
+  reminderSent Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   @@index([pinned, updatedAt])
+  @@index([reminderSent, reminderAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model NotificationSettings {
+  id                  String   @id @default("default")
+  nightlyEnabled      Boolean  @default(true)
+  timezoneOffsetMin   Int      @default(360) // UTC+6 (Bangladesh)
+  nightlyStartHour    Int      @default(21)  // 9:00 PM
+  nightlyEndHour      Int      @default(23)  // Before 12:00 AM
+  lastNightlySentDate String?
+  lastNightlySentHour Int?
+  updatedAt           DateTime @updatedAt
 }
 
 model AppSecurity {

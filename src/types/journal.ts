@@ -62,6 +62,8 @@ export interface NoteRecord {
   content: string;
   items: NoteItem[];
   pinned: boolean;
+  reminderAt: string | null;
+  reminderSent: boolean;
   createdAt: string;
   updatedAt: string;
 }

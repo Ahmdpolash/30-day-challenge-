@@ -35,6 +35,8 @@ export interface NotePatch {
   content?: string;
   items?: NoteItem[];
   pinned?: boolean;
+  reminderAt?: string | null;
+  reminderSent?: boolean;
 }
 
 interface JournalContextValue {
@@ -443,6 +445,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
                 content: op.note.content,
                 items: op.note.items,
                 pinned: op.note.pinned,
+                reminderAt: op.note.reminderAt,
               }),
             ],
             { type: "application/json" }
@@ -858,6 +861,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         content: "",
         items: initialItems,
         pinned: false,
+        reminderAt: null,
+        reminderSent: false,
         createdAt: now,
         updatedAt: now,
       };

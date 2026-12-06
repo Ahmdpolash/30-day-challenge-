@@ -245,6 +245,7 @@ async function executeSingleOp(
           content: op.note.content,
           items: op.note.items,
           pinned: op.note.pinned,
+          reminderAt: op.note.reminderAt,
         }),
       });
       if (res.status === 401) {
@@ -279,6 +280,7 @@ async function executeSingleOp(
           content: op.note.content,
           items: op.note.items,
           pinned: op.note.pinned,
+          reminderAt: op.note.reminderAt,
         }),
       });
       if (res.status === 401) {

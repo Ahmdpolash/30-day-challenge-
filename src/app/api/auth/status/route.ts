@@ -11,3 +11,4 @@ export async function GET(request: NextRequest) {
     { headers: { "Cache-Control": "no-store" } }
   );
 }
+

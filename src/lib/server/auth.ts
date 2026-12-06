@@ -182,3 +182,4 @@ export async function verifyPinAgainstDatabase(pin: string): Promise<{
     offlineHash: sec.offlineHash,
   };
 }
+

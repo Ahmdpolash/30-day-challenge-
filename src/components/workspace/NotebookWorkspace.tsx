@@ -29,6 +29,7 @@ import { DiaryPage } from "@/components/workspace/DiaryPage";
 import { NotesView } from "@/components/workspace/NotesView";
 import { MiniProgressSheet } from "@/components/workspace/MiniProgressSheet";
 import { DayPickerDialog } from "@/components/workspace/DayPickerDialog";
+import { NotificationSettingsDialog } from "@/components/workspace/NotificationSettingsDialog";
 import { WorkspaceSkeleton } from "@/components/workspace/WorkspaceSkeleton";
 import { SabrBrand } from "@/components/workspace/SabrBrand";
 import { Button } from "@/components/ui/button";
@@ -90,6 +91,16 @@ export function NotebookWorkspace() {
     direction: number;
   }>({ day: null, direction: 1 });
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  // Support deep link from push notifications (e.g. /?tab=notes)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    if (tab === "notes" || tab === "diary" || tab === "progress" || tab === "goals") {
+      Promise.resolve().then(() => setActiveTab(tab));
+    }
+  }, []);
 
   const totalDays = data?.activeCycle.totalDays ?? 30;
 
@@ -412,6 +423,7 @@ export function NotebookWorkspace() {
             onUpdateNote={updateNote}
             onDeleteNote={deleteNote}
             onFlushSaves={flushAllSaves}
+            onOpenNotifications={() => setNotificationsOpen(true)}
           />
         ) : (
           <MiniProgressSheet
@@ -483,6 +495,12 @@ export function NotebookWorkspace() {
         onOpenChange={setPickerOpen}
         selectedDay={selectedDay}
         onSelectDay={goToDay}
+        onOpenNotifications={() => setNotificationsOpen(true)}
+      />
+
+      <NotificationSettingsDialog
+        open={notificationsOpen}
+        onOpenChange={setNotificationsOpen}
       />
     </div>
   );

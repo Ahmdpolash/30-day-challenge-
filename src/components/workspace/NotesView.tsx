@@ -4,6 +4,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlignLeft,
   ArrowLeft,
+  Bell,
+  BellOff,
+  BellRing,
   Check,
   CheckSquare,
   List,
@@ -28,6 +31,7 @@ interface NotesViewProps {
   onUpdateNote: (noteId: string, patch: NotePatch, immediate?: boolean) => void;
   onDeleteNote: (noteId: string) => Promise<void>;
   onFlushSaves: () => Promise<void>;
+  onOpenNotifications: () => void;
 }
 
 const MODE_OPTIONS: {
@@ -53,6 +57,47 @@ function formatNoteDate(isoTimestamp: string): string {
   }
 }
 
+function toDateTimeLocalValue(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
+function formatReminderLabel(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(d);
+  } catch {
+    return "";
+  }
+}
+
+function makePresetReminderISO(kind: "tomorrow_9am" | "tomorrow_8pm" | "in_2h"): string {
+  const now = new Date();
+  if (kind === "in_2h") {
+    return new Date(now.getTime() + 2 * 60 * 60 * 1000).toISOString();
+  }
+  const next = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    kind === "tomorrow_9am" ? 9 : 20,
+    0,
+    0,
+    0
+  );
+  return next.toISOString();
+}
+
 function isNoteEmpty(note: NoteRecord): boolean {
   if (note.title.trim().length > 0) return false;
   if (note.content.trim().length > 0) return false;
@@ -67,11 +112,13 @@ export function NotesView({
   onUpdateNote,
   onDeleteNote,
   onFlushSaves,
+  onOpenNotifications,
 }: NotesViewProps) {
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showReminderBar, setShowReminderBar] = useState(false);
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
 
   const paragraphRef = useRef<HTMLTextAreaElement | null>(null);
@@ -139,6 +186,7 @@ export function NotesView({
     }
     setOpenNoteId(null);
     setConfirmDeleteId(null);
+    setShowReminderBar(false);
   };
 
   const handleSwitchMode = (note: NoteRecord, nextMode: NoteMode) => {
@@ -266,6 +314,32 @@ export function NotesView({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Opt-in reminder toggle for this specific note only */}
+            <button
+              type="button"
+              onClick={() => setShowReminderBar((v) => !v)}
+              title={
+                activeNote.reminderAt && !activeNote.reminderSent
+                  ? `Reminder set: ${formatReminderLabel(activeNote.reminderAt)}`
+                  : "Set reminder for this note"
+              }
+              aria-label="Set reminder for this note"
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded-md border transition-colors cursor-pointer",
+                activeNote.reminderAt && !activeNote.reminderSent
+                  ? "border-accent/50 bg-accent-soft text-accent"
+                  : showReminderBar
+                  ? "border-border-strong bg-surface-subtle text-foreground"
+                  : "border-border bg-surface text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {activeNote.reminderAt && !activeNote.reminderSent ? (
+                <BellRing className="h-3.5 w-3.5" />
+              ) : (
+                <Bell className="h-3.5 w-3.5" />
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() =>
@@ -294,6 +368,129 @@ export function NotesView({
             </button>
           </div>
         </div>
+
+        {/* Opt-in Note Reminder Panel (only shown when user taps the bell icon) */}
+        {showReminderBar && (
+          <div className="rounded-xl border border-border bg-surface p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Bell className="h-3.5 w-3.5 text-accent" />
+                <span>
+                  {activeNote.reminderAt && !activeNote.reminderSent
+                    ? `Reminder ON · ${formatReminderLabel(activeNote.reminderAt)}`
+                    : "Reminder OFF (only notifies when you turn it on)"}
+                </span>
+              </div>
+
+              {activeNote.reminderAt && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateNote(
+                      activeNote.id,
+                      { reminderAt: null, reminderSent: false },
+                      true
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <BellOff className="h-3 w-3" />
+                  Turn off
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNote(
+                    activeNote.id,
+                    {
+                      reminderAt: makePresetReminderISO("tomorrow_9am"),
+                      reminderSent: false,
+                    },
+                    true
+                  )
+                }
+                className="rounded-md border border-border bg-background/70 px-2.5 py-1 text-[11px] font-medium text-foreground-secondary hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
+              >
+                Tomorrow 9 AM
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNote(
+                    activeNote.id,
+                    {
+                      reminderAt: makePresetReminderISO("tomorrow_8pm"),
+                      reminderSent: false,
+                    },
+                    true
+                  )
+                }
+                className="rounded-md border border-border bg-background/70 px-2.5 py-1 text-[11px] font-medium text-foreground-secondary hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
+              >
+                Tomorrow 8 PM
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateNote(
+                    activeNote.id,
+                    {
+                      reminderAt: makePresetReminderISO("in_2h"),
+                      reminderSent: false,
+                    },
+                    true
+                  )
+                }
+                className="rounded-md border border-border bg-background/70 px-2.5 py-1 text-[11px] font-medium text-foreground-secondary hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
+              >
+                In 2 hours
+              </button>
+              <input
+                type="datetime-local"
+                value={toDateTimeLocalValue(activeNote.reminderAt)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    onUpdateNote(
+                      activeNote.id,
+                      { reminderAt: null, reminderSent: false },
+                      true
+                    );
+                    return;
+                  }
+                  const parsed = new Date(val);
+                  if (!Number.isNaN(parsed.getTime())) {
+                    onUpdateNote(
+                      activeNote.id,
+                      {
+                        reminderAt: parsed.toISOString(),
+                        reminderSent: false,
+                      },
+                      true
+                    );
+                  }
+                }}
+                aria-label="Pick custom reminder date and time"
+                className="h-7 rounded-md border border-border bg-background/70 px-2 text-base sm:text-[11px] text-foreground focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-0.5 text-[11px] text-muted-foreground">
+              <span>Make sure push alerts are enabled on your phone.</span>
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className="font-medium text-accent hover:underline cursor-pointer"
+              >
+                Notification settings →
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Confirm delete inline bar */}
         {confirmDeleteId === activeNote.id && (
@@ -483,14 +680,25 @@ export function NotesView({
             </p>
           </div>
 
-          <Button
-            size="sm"
-            onClick={() => void handleCreate("paragraph")}
-            disabled={creating}
-          >
-            <Plus className="h-4 w-4" />
-            New Note
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onOpenNotifications}
+              title="Notification & reminder settings"
+            >
+              <Bell className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="hidden sm:inline">Alerts</span>
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void handleCreate("paragraph")}
+              disabled={creating}
+            >
+              <Plus className="h-4 w-4" />
+              New Note
+            </Button>
+          </div>
         </div>
 
         {/* Quick 1-tap mode starter bar (like Google Keep's quick create row) */}
@@ -664,11 +872,19 @@ export function NotesView({
                   </div>
 
                   {/* Card footer */}
-                  <div className="mt-4 flex items-center justify-between border-t border-[var(--paper-border)]/70 pt-2.5 text-[11px] text-muted-foreground">
-                    <span className="inline-flex items-center gap-1">
-                      <ModeIcon className="h-3 w-3" />
-                      {modeInfo.label}
-                    </span>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--paper-border)]/70 pt-2.5 text-[11px] text-muted-foreground">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1">
+                        <ModeIcon className="h-3 w-3" />
+                        {modeInfo.label}
+                      </span>
+                      {note.reminderAt && !note.reminderSent && (
+                        <span className="inline-flex items-center gap-1 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                          <BellRing className="h-2.5 w-2.5" />
+                          {formatReminderLabel(note.reminderAt)}
+                        </span>
+                      )}
+                    </div>
                     <span className="font-mono">
                       {formatNoteDate(note.updatedAt)}
                     </span>

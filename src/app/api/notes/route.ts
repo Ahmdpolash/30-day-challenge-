@@ -39,10 +39,15 @@ export async function POST(request: NextRequest) {
       content?: string;
       items?: unknown;
       pinned?: boolean;
+      reminderAt?: string | null;
     };
 
     const mode = sanitizeNoteMode(body.mode);
     const items = normalizeNoteItems(body.items);
+    const reminderDate =
+      typeof body.reminderAt === "string" && !Number.isNaN(Date.parse(body.reminderAt))
+        ? new Date(body.reminderAt)
+        : null;
 
     const created = await prisma.note.create({
       data: {
@@ -51,6 +56,8 @@ export async function POST(request: NextRequest) {
         content: typeof body.content === "string" ? body.content : "",
         items: items as unknown as Prisma.InputJsonValue,
         pinned: Boolean(body.pinned),
+        reminderAt: reminderDate,
+        reminderSent: false,
       },
     });
 

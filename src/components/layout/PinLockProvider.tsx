@@ -558,3 +558,4 @@ export function PinLockProvider({ children }: { children: React.ReactNode }) {
 export function usePinLock() {
   return useContext(LockContext);
 }
+

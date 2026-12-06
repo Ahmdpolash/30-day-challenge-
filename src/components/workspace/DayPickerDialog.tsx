@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Download, Feather, Lock, PlusCircle } from "lucide-react";
+import { Bell, Download, Feather, Lock, PlusCircle } from "lucide-react";
 import { getDayCompletion } from "@/config/goals";
 import { useJournal } from "@/hooks/useJournal";
 import { usePwa } from "@/components/layout/PwaProvider";
@@ -25,6 +25,7 @@ interface DayPickerDialogProps {
   onOpenChange: (open: boolean) => void;
   selectedDay: number;
   onSelectDay: (dayNumber: number) => void;
+  onOpenNotifications: () => void;
 }
 
 export function DayPickerDialog({
@@ -32,6 +33,7 @@ export function DayPickerDialog({
   onOpenChange,
   selectedDay,
   onSelectDay,
+  onOpenNotifications,
 }: DayPickerDialogProps) {
   const {
     data,
@@ -244,17 +246,31 @@ export function DayPickerDialog({
                 {formatDayNumber(activeCycle.cycleNumber + 1)} today
               </button>
 
-              {canInstall && (
+              <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => void promptInstall()}
+                  onClick={() => {
+                    handleOpenChange(false);
+                    onOpenNotifications();
+                  }}
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  Install App
+                  <Bell className="h-3.5 w-3.5" />
+                  Reminders
                 </Button>
-              )}
+                {canInstall && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void promptInstall()}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Install App
+                  </Button>
+                )}
+              </div>
             </div>
             )}
           </div>

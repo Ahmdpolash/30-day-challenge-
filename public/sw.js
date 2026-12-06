@@ -1,4 +1,4 @@
-const CACHE_NAME = "sabr-offline-v1";
+const CACHE_NAME = "sabr-offline-v2";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -95,3 +95,57 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
+// Web Push notification handler (fires even when app/browser is closed)
+self.addEventListener("push", (event) => {
+  let payload = {
+    title: "Sabr · صبر",
+    body: "You have a reminder.",
+    url: "/",
+    tag: "sabr-reminder",
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag: payload.tag,
+      renotify: true,
+      data: { url: payload.url || "/" },
+    })
+  );
+});
+
+// Open or focus Sabr directly when tapping the notification
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl =
+    (event.notification.data && event.notification.data.url) || "/";
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clientsList) => {
+        for (const client of clientsList) {
+          if (client.url.includes(self.location.origin) && "focus" in client) {
+            return client.focus().then((focused) => {
+              if (focused && "navigate" in focused && targetUrl !== "/") {
+                return focused.navigate(targetUrl);
+              }
+              return focused;
+            });
+          }
+        }
+        return self.clients.openWindow(targetUrl);
+      })
+  );
+});
