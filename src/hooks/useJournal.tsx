@@ -10,6 +10,12 @@ import React, {
   useState,
 } from "react";
 import { getCurrentDayNumber, getTodayISODate } from "@/lib/dates";
+import {
+  enqueueOfflineOp,
+  flushOfflineQueue,
+  getOfflineQueueCount,
+  readOfflineQueue,
+} from "@/lib/offline-queue";
 import type {
   CycleSummary,
   DailyEntry,
@@ -21,7 +27,7 @@ import type {
   PrayerId,
 } from "@/types/journal";
 
-export type SaveState = "idle" | "saving" | "saved" | "error";
+export type SaveState = "idle" | "saving" | "saved" | "offline" | "error";
 
 export interface NotePatch {
   title?: string;
@@ -35,12 +41,15 @@ interface JournalContextValue {
   data: JournalPayload | null;
   loading: boolean;
   isFetching: boolean;
+  isOnline: boolean;
+  pendingSyncCount: number;
   error: string | null;
   saveState: SaveState;
   todayISO: string;
   currentDayNumber: number;
   entriesList: DailyEntry[];
   notes: NoteRecord[];
+  noteIdMap: Record<string, string>;
   isViewingArchivedCycle: boolean;
   getEntry: (dayNumber: number) => DailyEntry | undefined;
   reload: (cycleId?: string) => Promise<void>;
@@ -73,9 +82,9 @@ const JournalContext = createContext<JournalContextValue | null>(null);
 const SWR_CACHE_KEY = "notebook:swr-snapshot:v1";
 
 // Timing tuned for smooth real-time saving without per-character API spam
-const TEXT_DEBOUNCE_MS = 1100; // Wait 1.1s after pause in typing
-const TEXT_MAX_WAIT_MS = 5000; // Guarantee checkpoint every 5s during continuous writing
-const TOGGLE_COALESCE_MS = 260; // Batch rapid checkbox/prayer taps into 1 DB request
+const TEXT_DEBOUNCE_MS = 1100;
+const TEXT_MAX_WAIT_MS = 5000;
+const TOGGLE_COALESCE_MS = 260;
 
 function readSwrCache(): { todayISO: string; payload: JournalPayload } | null {
   if (typeof window === "undefined") return null;
@@ -100,7 +109,6 @@ function readSwrCache(): { todayISO: string; payload: JournalPayload } | null {
 
 function writeSwrCache(todayISO: string, payload: JournalPayload) {
   if (typeof window === "undefined") return;
-  // Never overwrite the live-cycle cache when browsing an archived past cycle
   if (payload.activeCycle.id !== payload.latestCycleId) return;
   try {
     window.localStorage.setItem(
@@ -117,6 +125,12 @@ function sortNotes(list: NoteRecord[]): NoteRecord[] {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return b.updatedAt.localeCompare(a.updatedAt);
   });
+}
+
+function makeTempId(prefix: string): string {
+  return `offline_${prefix}_${Date.now().toString(36)}_${Math.random()
+    .toString(36)
+    .slice(2, 6)}`;
 }
 
 async function requestJournalPayload(
@@ -142,42 +156,15 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<JournalPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isFetching, setIsFetching] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [noteIdMap, setNoteIdMap] = useState<Record<string, string>>({});
 
-  // Monotonic fetch counter to prevent cycle-switch race conditions
   const fetchSeqRef = useRef<number>(0);
-
-  // Entry save scheduler (debounce + maxWait + strict in-flight serialization)
-  const entryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
-    new Map()
-  );
-  const entryMaxTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
-    new Map()
-  );
-  const pendingEntriesRef = useRef<Map<string, DailyEntry>>(new Map());
-  const inFlightEntriesRef = useRef<Set<string>>(new Set());
-
-  // Note save scheduler (debounce + maxWait + strict in-flight serialization)
-  const noteTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
-    new Map()
-  );
-  const noteMaxTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
-    new Map()
-  );
-  const pendingNotesRef = useRef<Map<string, NoteRecord>>(new Map());
-  const inFlightNotesRef = useRef<Set<string>>(new Set());
-
-  const updateIdleSaveState = useCallback(() => {
-    const anyPending =
-      pendingEntriesRef.current.size > 0 ||
-      pendingNotesRef.current.size > 0 ||
-      inFlightEntriesRef.current.size > 0 ||
-      inFlightNotesRef.current.size > 0;
-    if (!anyPending) {
-      setSaveState("saved");
-    }
-  }, []);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const maxWaitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setAndCacheData = useCallback(
     (
@@ -195,66 +182,33 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const clearEntryTimers = useCallback((key: string) => {
-    const t = entryTimersRef.current.get(key);
-    if (t) {
-      clearTimeout(t);
-      entryTimersRef.current.delete(key);
+  const clearFlushTimers = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
     }
-    const mt = entryMaxTimersRef.current.get(key);
-    if (mt) {
-      clearTimeout(mt);
-      entryMaxTimersRef.current.delete(key);
+    if (maxWaitTimerRef.current) {
+      clearTimeout(maxWaitTimerRef.current);
+      maxWaitTimerRef.current = null;
     }
   }, []);
 
-  const clearNoteTimers = useCallback((key: string) => {
-    const t = noteTimersRef.current.get(key);
-    if (t) {
-      clearTimeout(t);
-      noteTimersRef.current.delete(key);
+  const drainQueueToServer = useCallback(async () => {
+    clearFlushTimers();
+
+    const currentCount = getOfflineQueueCount();
+    setPendingSyncCount(currentCount);
+    if (currentCount === 0) return { remainingCount: 0, hadNetworkError: false };
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setIsOnline(false);
+      setSaveState("offline");
+      return { remainingCount: currentCount, hadNetworkError: true };
     }
-    const mt = noteMaxTimersRef.current.get(key);
-    if (mt) {
-      clearTimeout(mt);
-      noteMaxTimersRef.current.delete(key);
-    }
-  }, []);
 
-  const drainEntrySave = useCallback(
-    async (key: string) => {
-      clearEntryTimers(key);
-      if (inFlightEntriesRef.current.has(key)) {
-        // Already saving this key; when the current flight ends it will re-check pendingEntriesRef
-        return;
-      }
-
-      const entry = pendingEntriesRef.current.get(key);
-      if (!entry) return;
-
-      pendingEntriesRef.current.delete(key);
-      inFlightEntriesRef.current.add(key);
-      setSaveState("saving");
-
-      try {
-        const res = await fetch("/api/journal/entry", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            cycleId: entry.cycleId,
-            dayNumber: entry.dayNumber,
-            todayISO: getTodayISODate(),
-            prayers: entry.prayers,
-            screenTimeHours: entry.screenTimeHours,
-            completedTasks: entry.completedTasks,
-            taskNotes: entry.taskNotes,
-            diaryText: entry.diaryText,
-          }),
-        });
-
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const saved = (await res.json()) as DailyEntry;
-
+    setSaveState("saving");
+    const result = await flushOfflineQueue({
+      onEntrySynced: (saved) => {
         setAndCacheData((prev) => {
           if (!prev || prev.activeCycle.id !== saved.cycleId) return prev;
           return {
@@ -269,52 +223,24 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             },
           };
         });
-      } catch (err) {
-        console.error("Failed to save entry:", err);
-        setSaveState("error");
-      } finally {
-        inFlightEntriesRef.current.delete(key);
-        if (pendingEntriesRef.current.has(key)) {
-          // Newer edits arrived while previous request was in flight — flush cleanly in order
-          void drainEntrySave(key);
-        } else {
-          updateIdleSaveState();
-        }
-      }
-    },
-    [clearEntryTimers, setAndCacheData, updateIdleSaveState]
-  );
-
-  const drainNoteSave = useCallback(
-    async (noteId: string) => {
-      clearNoteTimers(noteId);
-      if (inFlightNotesRef.current.has(noteId)) {
-        return;
-      }
-
-      const note = pendingNotesRef.current.get(noteId);
-      if (!note) return;
-
-      pendingNotesRef.current.delete(noteId);
-      inFlightNotesRef.current.add(noteId);
-      setSaveState("saving");
-
-      try {
-        const res = await fetch(`/api/notes/${note.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: note.title,
-            mode: note.mode,
-            content: note.content,
-            items: note.items,
-            pinned: note.pinned,
-          }),
+      },
+      onNoteCreated: (tempId, saved) => {
+        setNoteIdMap((prev) => ({ ...prev, [tempId]: saved.id }));
+        setAndCacheData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            notes: sortNotes(
+              prev.notes.map((n) =>
+                n.id === tempId
+                  ? { ...n, id: saved.id, updatedAt: saved.updatedAt }
+                  : n
+              )
+            ),
+          };
         });
-
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const saved = (await res.json()) as NoteRecord;
-
+      },
+      onNoteUpdated: (saved) => {
         setAndCacheData((prev) => {
           if (!prev) return prev;
           return {
@@ -326,95 +252,101 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             ),
           };
         });
-      } catch (err) {
-        console.error("Failed to save note:", err);
-        setSaveState("error");
-      } finally {
-        inFlightNotesRef.current.delete(noteId);
-        if (pendingNotesRef.current.has(noteId)) {
-          void drainNoteSave(noteId);
-        } else {
-          updateIdleSaveState();
-        }
+      },
+      onCategoryCreated: (tempId, saved) => {
+        setAndCacheData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            goals: prev.goals.map((cat) =>
+              cat.id === tempId ? { ...cat, id: saved.id } : cat
+            ),
+          };
+        });
+      },
+      onTaskCreated: (categoryId, tempId, saved) => {
+        setAndCacheData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            goals: prev.goals.map((cat) =>
+              cat.id === categoryId
+                ? {
+                    ...cat,
+                    tasks: cat.tasks.map((t) =>
+                      t.id === tempId ? { ...t, id: saved.id } : t
+                    ),
+                  }
+                : cat
+            ),
+          };
+        });
+      },
+    });
+
+    setPendingSyncCount(result.remainingCount);
+    if (result.remainingCount === 0) {
+      setSaveState("saved");
+    } else if (
+      result.hadNetworkError ||
+      (typeof navigator !== "undefined" && navigator.onLine === false)
+    ) {
+      setSaveState("offline");
+    } else {
+      setSaveState("error");
+    }
+
+    return result;
+  }, [clearFlushTimers, setAndCacheData]);
+
+  const scheduleQueueFlush = useCallback(
+    (kind: "text" | "toggle") => {
+      setPendingSyncCount(getOfflineQueueCount());
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOnline(false);
+        setSaveState("offline");
+        return;
+      }
+
+      setSaveState("saving");
+      const debounceMs =
+        kind === "toggle" ? TOGGLE_COALESCE_MS : TEXT_DEBOUNCE_MS;
+
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+
+      debounceTimerRef.current = setTimeout(() => {
+        void drainQueueToServer();
+      }, debounceMs);
+
+      if (kind === "text" && !maxWaitTimerRef.current) {
+        maxWaitTimerRef.current = setTimeout(() => {
+          void drainQueueToServer();
+        }, TEXT_MAX_WAIT_MS);
       }
     },
-    [clearNoteTimers, setAndCacheData, updateIdleSaveState]
+    [drainQueueToServer]
   );
 
   const flushAllSaves = useCallback(async () => {
-    const entryKeys = Array.from(pendingEntriesRef.current.keys());
-    const noteKeys = Array.from(pendingNotesRef.current.keys());
-    await Promise.allSettled([
-      ...entryKeys.map((k) => drainEntrySave(k)),
-      ...noteKeys.map((k) => drainNoteSave(k)),
-    ]);
-  }, [drainEntrySave, drainNoteSave]);
-
-  const scheduleEntrySave = useCallback(
-    (entry: DailyEntry, kind: "text" | "toggle") => {
-      const key = `${entry.cycleId}:${entry.dayNumber}`;
-      pendingEntriesRef.current.set(key, entry);
-      setSaveState("saving");
-
-      const debounceMs =
-        kind === "toggle" ? TOGGLE_COALESCE_MS : TEXT_DEBOUNCE_MS;
-
-      const existing = entryTimersRef.current.get(key);
-      if (existing) clearTimeout(existing);
-
-      entryTimersRef.current.set(
-        key,
-        setTimeout(() => {
-          void drainEntrySave(key);
-        }, debounceMs)
-      );
-
-      if (kind === "text" && !entryMaxTimersRef.current.has(key)) {
-        entryMaxTimersRef.current.set(
-          key,
-          setTimeout(() => {
-            void drainEntrySave(key);
-          }, TEXT_MAX_WAIT_MS)
-        );
-      }
-    },
-    [drainEntrySave]
-  );
-
-  const scheduleNoteSave = useCallback(
-    (note: NoteRecord, kind: "text" | "toggle") => {
-      const key = note.id;
-      pendingNotesRef.current.set(key, note);
-      setSaveState("saving");
-
-      const debounceMs =
-        kind === "toggle" ? TOGGLE_COALESCE_MS : TEXT_DEBOUNCE_MS;
-
-      const existing = noteTimersRef.current.get(key);
-      if (existing) clearTimeout(existing);
-
-      noteTimersRef.current.set(
-        key,
-        setTimeout(() => {
-          void drainNoteSave(key);
-        }, debounceMs)
-      );
-
-      if (kind === "text" && !noteMaxTimersRef.current.has(key)) {
-        noteMaxTimersRef.current.set(
-          key,
-          setTimeout(() => {
-            void drainNoteSave(key);
-          }, TEXT_MAX_WAIT_MS)
-        );
-      }
-    },
-    [drainNoteSave]
-  );
+    await drainQueueToServer();
+  }, [drainQueueToServer]);
 
   const fetchJournal = useCallback(
     async (today: string, cycleId?: string) => {
       const seq = ++fetchSeqRef.current;
+
+      // Always flush queued offline changes BEFORE pulling server state so nothing gets overwritten
+      const flushRes = await drainQueueToServer();
+      if (flushRes.remainingCount > 0) {
+        // Still offline or unsynced items remain — stay on local snapshot cleanly
+        setLoading(false);
+        setIsFetching(false);
+        return;
+      }
+
       setIsFetching(true);
       try {
         const payload = await requestJournalPayload(today, cycleId);
@@ -425,7 +357,10 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         if (seq !== fetchSeqRef.current) return;
         console.error("Failed to fetch journal:", err);
-        setError("Could not connect to database. Please try again.");
+        const cached = readSwrCache();
+        if (!cached) {
+          setError("Could not connect to database. Please check your internet.");
+        }
       } finally {
         if (seq === fetchSeqRef.current) {
           setLoading(false);
@@ -433,144 +368,151 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [setAndCacheData]
+    [drainQueueToServer, setAndCacheData]
   );
 
-  // Instant SWR hydrate + live Neon revalidation + midnight rollover + beacon flush
+  // Boot: instant offline-ready SWR hydrate + queue sync + online/offline & midnight listeners
   useEffect(() => {
     let active = true;
     const initialToday = getTodayISODate();
-    const initialSeq = ++fetchSeqRef.current;
+    const initialOnline =
+      typeof navigator !== "undefined" ? navigator.onLine : true;
 
     const cached = readSwrCache();
-    if (cached) {
-      Promise.resolve().then(() => {
-        if (!active || initialSeq !== fetchSeqRef.current) return;
-        setTodayISO(initialToday);
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setIsOnline(initialOnline);
+      setPendingSyncCount(getOfflineQueueCount());
+      setTodayISO(initialToday);
+      if (cached) {
         setData(cached.payload);
         setLoading(false);
-        setIsFetching(true);
+        if (!initialOnline) {
+          setSaveState(getOfflineQueueCount() > 0 ? "offline" : "idle");
+        }
+      }
+    });
+
+    if (initialOnline) {
+      Promise.resolve().then(() => {
+        if (!active) return;
+        void fetchJournal(initialToday);
+      });
+    } else if (!cached) {
+      Promise.resolve().then(() => {
+        if (!active) return;
+        setError("You are offline. Connect once to load your Sabr workspace.");
+        setLoading(false);
       });
     }
 
-    requestJournalPayload(initialToday)
-      .then((payload) => {
-        if (!active || initialSeq !== fetchSeqRef.current) return;
-        setError(null);
-        setData(payload);
-        setTodayISO(initialToday);
-        writeSwrCache(initialToday, payload);
-      })
-      .catch((err) => {
-        if (!active || initialSeq !== fetchSeqRef.current) return;
-        console.error("Failed to fetch journal:", err);
-        if (!cached) {
-          setError("Could not connect to database. Please try again.");
-        }
-      })
-      .finally(() => {
-        if (active && initialSeq === fetchSeqRef.current) {
-          setLoading(false);
-          setIsFetching(false);
-        }
-      });
-
     const flushViaBeacon = () => {
-      for (const entry of pendingEntriesRef.current.values()) {
-        const blob = new Blob(
-          [
-            JSON.stringify({
-              cycleId: entry.cycleId,
-              dayNumber: entry.dayNumber,
-              todayISO: getTodayISODate(),
-              prayers: entry.prayers,
-              screenTimeHours: entry.screenTimeHours,
-              completedTasks: entry.completedTasks,
-              taskNotes: entry.taskNotes,
-              diaryText: entry.diaryText,
-            }),
-          ],
-          { type: "application/json" }
-        );
-        navigator.sendBeacon?.("/api/journal/entry", blob);
-      }
-
-      for (const note of pendingNotesRef.current.values()) {
-        const blob = new Blob(
-          [
-            JSON.stringify({
-              title: note.title,
-              mode: note.mode,
-              content: note.content,
-              items: note.items,
-              pinned: note.pinned,
-            }),
-          ],
-          { type: "application/json" }
-        );
-        navigator.sendBeacon?.(`/api/notes/${note.id}`, blob);
+      if (typeof navigator === "undefined" || navigator.onLine === false) return;
+      const ops = readOfflineQueue();
+      for (const op of ops) {
+        if (op.type === "entry_upsert") {
+          const blob = new Blob(
+            [
+              JSON.stringify({
+                cycleId: op.entry.cycleId,
+                dayNumber: op.entry.dayNumber,
+                todayISO: op.todayISO,
+                prayers: op.entry.prayers,
+                screenTimeHours: op.entry.screenTimeHours,
+                completedTasks: op.entry.completedTasks,
+                taskNotes: op.entry.taskNotes,
+                diaryText: op.entry.diaryText,
+              }),
+            ],
+            { type: "application/json" }
+          );
+          navigator.sendBeacon?.("/api/journal/entry", blob);
+        } else if (op.type === "note_update") {
+          const blob = new Blob(
+            [
+              JSON.stringify({
+                title: op.note.title,
+                mode: op.note.mode,
+                content: op.note.content,
+                items: op.note.items,
+                pinned: op.note.pinned,
+              }),
+            ],
+            { type: "application/json" }
+          );
+          navigator.sendBeacon?.(`/api/notes/${op.noteId}`, blob);
+        }
       }
     };
 
-    const checkDateRollover = () => {
+    const handleOnline = () => {
+      if (!active) return;
+      setIsOnline(true);
+      void fetchJournal(getTodayISODate());
+    };
+
+    const handleOffline = () => {
+      if (!active) return;
+      setIsOnline(false);
+      if (getOfflineQueueCount() > 0) {
+        setSaveState("offline");
+      }
+    };
+
+    const checkDateAndSync = () => {
       if (document.visibilityState === "hidden") {
         flushViaBeacon();
         return;
       }
       const latestToday = getTodayISODate();
       setTodayISO((prev) => {
-        if (prev && prev !== latestToday) {
-          const rolloverSeq = ++fetchSeqRef.current;
-          setIsFetching(true);
-          requestJournalPayload(latestToday)
-            .then((payload) => {
-              if (!active || rolloverSeq !== fetchSeqRef.current) return;
-              setError(null);
-              setData(payload);
-              writeSwrCache(latestToday, payload);
-            })
-            .catch(() => {
-              // ignore transient rollover error
-            })
-            .finally(() => {
-              if (active && rolloverSeq === fetchSeqRef.current) {
-                setIsFetching(false);
-              }
-            });
+        if (prev && prev !== latestToday && navigator.onLine) {
+          void fetchJournal(latestToday);
         }
         return latestToday;
       });
+      if (navigator.onLine && getOfflineQueueCount() > 0) {
+        void drainQueueToServer();
+      }
     };
 
-    const interval = window.setInterval(checkDateRollover, 60_000);
-    window.addEventListener("focus", checkDateRollover);
-    document.addEventListener("visibilitychange", checkDateRollover);
+    const retryInterval = window.setInterval(() => {
+      checkDateAndSync();
+    }, 30_000);
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("focus", checkDateAndSync);
+    document.addEventListener("visibilitychange", checkDateAndSync);
     window.addEventListener("beforeunload", flushViaBeacon);
 
     return () => {
       active = false;
-      window.clearInterval(interval);
-      window.removeEventListener("focus", checkDateRollover);
-      document.removeEventListener("visibilitychange", checkDateRollover);
+      window.clearInterval(retryInterval);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("focus", checkDateAndSync);
+      document.removeEventListener("visibilitychange", checkDateAndSync);
       window.removeEventListener("beforeunload", flushViaBeacon);
     };
-  }, []);
+  }, [drainQueueToServer, fetchJournal]);
 
   const reload = useCallback(
     async (cycleId?: string) => {
-      await flushAllSaves();
-      setLoading(true);
+      if (!data) setLoading(true);
       await fetchJournal(getTodayISODate(), cycleId);
     },
-    [fetchJournal, flushAllSaves]
+    [data, fetchJournal]
   );
 
   const switchCycle = useCallback(
     async (cycleId: string) => {
-      await flushAllSaves();
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
       await fetchJournal(getTodayISODate(), cycleId);
     },
-    [fetchJournal, flushAllSaves]
+    [fetchJournal]
   );
 
   const mutateEntry = useCallback(
@@ -580,6 +522,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       kind: "text" | "toggle"
     ) => {
       const timestamp = new Date().toISOString();
+      const today = getTodayISODate();
+
       setAndCacheData((prev) => {
         if (!prev) return prev;
         const existing = prev.entries[dayNumber];
@@ -588,7 +532,14 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           ...updater(existing),
           updatedAt: timestamp,
         };
-        scheduleEntrySave(updated, kind);
+
+        enqueueOfflineOp({
+          type: "entry_upsert",
+          key: `${updated.cycleId}:${updated.dayNumber}`,
+          entry: updated,
+          todayISO: today,
+        });
+
         return {
           ...prev,
           entries: {
@@ -596,9 +547,11 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             [dayNumber]: updated,
           },
         };
-      });
+      }, today);
+
+      scheduleQueueFlush(kind);
     },
-    [scheduleEntrySave, setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const togglePrayer = useCallback(
@@ -682,18 +635,12 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     [mutateEntry]
   );
 
+  // --- Offline-capable Custom Goals CRUD ---
   const addTask = useCallback(
     async (categoryId: string, label: string) => {
       const trimmed = label.trim();
       if (!trimmed) return;
-
-      const res = await fetch("/api/journal/goals/task", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ categoryId, label: trimmed }),
-      });
-      if (!res.ok) return;
-      const created = (await res.json()) as { id: string; label: string };
+      const tempId = makeTempId("task");
 
       setAndCacheData((prev) => {
         if (!prev) return prev;
@@ -703,17 +650,22 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             cat.id === categoryId
               ? {
                   ...cat,
-                  tasks: [
-                    ...cat.tasks,
-                    { id: created.id, label: created.label },
-                  ],
+                  tasks: [...cat.tasks, { id: tempId, label: trimmed }],
                 }
               : cat
           ),
         };
       });
+
+      enqueueOfflineOp({
+        type: "goal_add_task",
+        tempId,
+        categoryId,
+        label: trimmed,
+      });
+      scheduleQueueFlush("toggle");
     },
-    [setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const renameTask = useCallback(
@@ -738,13 +690,10 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      await fetch(`/api/journal/goals/task/${taskId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: trimmed }),
-      });
+      enqueueOfflineOp({ type: "goal_rename_task", taskId, label: trimmed });
+      scheduleQueueFlush("toggle");
     },
-    [setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const deleteTask = useCallback(
@@ -761,35 +710,35 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      await fetch(`/api/journal/goals/task/${taskId}`, {
-        method: "DELETE",
-      });
+      enqueueOfflineOp({ type: "goal_delete_task", taskId });
+      scheduleQueueFlush("toggle");
     },
-    [setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const addCategory = useCallback(
     async (title: string) => {
       const trimmed = title.trim();
       if (!trimmed) return;
-
-      const res = await fetch("/api/journal/goals/category", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: trimmed }),
-      });
-      if (!res.ok) return;
-      const created = (await res.json()) as GoalCategory;
+      const tempId = makeTempId("cat");
+      const optimistic: GoalCategory = {
+        id: tempId,
+        title: trimmed,
+        tasks: [],
+      };
 
       setAndCacheData((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
-          goals: [...prev.goals, created],
+          goals: [...prev.goals, optimistic],
         };
       });
+
+      enqueueOfflineOp({ type: "goal_add_category", tempId, title: trimmed });
+      scheduleQueueFlush("toggle");
     },
-    [setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const renameCategory = useCallback(
@@ -807,13 +756,14 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      await fetch(`/api/journal/goals/category/${categoryId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: trimmed }),
+      enqueueOfflineOp({
+        type: "goal_rename_category",
+        categoryId,
+        title: trimmed,
       });
+      scheduleQueueFlush("toggle");
     },
-    [setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const deleteCategory = useCallback(
@@ -826,17 +776,17 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      await fetch(`/api/journal/goals/category/${categoryId}`, {
-        method: "DELETE",
-      });
+      enqueueOfflineOp({ type: "goal_delete_category", categoryId });
+      scheduleQueueFlush("toggle");
     },
-    [setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const updateStartDate = useCallback(
     async (startDate: string) => {
       if (!data) return;
-      await flushAllSaves();
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      await drainQueueToServer();
       setIsFetching(true);
       try {
         const today = getTodayISODate();
@@ -856,11 +806,12 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         setIsFetching(false);
       }
     },
-    [data, flushAllSaves, setAndCacheData]
+    [data, drainQueueToServer, setAndCacheData]
   );
 
   const startNewCycle = useCallback(async () => {
-    await flushAllSaves();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    await drainQueueToServer();
     setIsFetching(true);
     try {
       const today = getTodayISODate();
@@ -875,11 +826,13 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsFetching(false);
     }
-  }, [flushAllSaves, setAndCacheData]);
+  }, [drainQueueToServer, setAndCacheData]);
 
-  // --- Notes CRUD ---
+  // --- Offline-First Notes CRUD ---
   const createNote = useCallback(
     async (mode: NoteMode = "paragraph"): Promise<NoteRecord | null> => {
+      const now = new Date().toISOString();
+      const tempId = makeTempId("note");
       const initialItems: NoteItem[] =
         mode === "paragraph"
           ? []
@@ -891,38 +844,35 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
               },
             ];
 
-      setSaveState("saving");
-      try {
-        const res = await fetch("/api/notes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: "",
-            mode,
-            content: "",
-            items: initialItems,
-            pinned: false,
-          }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const created = (await res.json()) as NoteRecord;
+      const optimisticNote: NoteRecord = {
+        id: tempId,
+        title: "",
+        mode,
+        content: "",
+        items: initialItems,
+        pinned: false,
+        createdAt: now,
+        updatedAt: now,
+      };
 
-        setAndCacheData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            notes: sortNotes([created, ...prev.notes]),
-          };
-        });
-        setSaveState("saved");
-        return created;
-      } catch (err) {
-        console.error("Failed to create note:", err);
-        setSaveState("error");
-        return null;
-      }
+      setAndCacheData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          notes: sortNotes([optimisticNote, ...prev.notes]),
+        };
+      });
+
+      enqueueOfflineOp({
+        type: "note_create",
+        tempId,
+        note: optimisticNote,
+      });
+
+      scheduleQueueFlush("toggle");
+      return optimisticNote;
     },
-    [setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const updateNote = useCallback(
@@ -939,7 +889,11 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           updatedAt: now,
         };
 
-        scheduleNoteSave(updated, immediate ? "toggle" : "text");
+        enqueueOfflineOp({
+          type: "note_update",
+          noteId: updated.id,
+          note: updated,
+        });
 
         return {
           ...prev,
@@ -948,15 +902,14 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
           ),
         };
       });
+
+      scheduleQueueFlush(immediate ? "toggle" : "text");
     },
-    [scheduleNoteSave, setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const deleteNote = useCallback(
     async (noteId: string) => {
-      clearNoteTimers(noteId);
-      pendingNotesRef.current.delete(noteId);
-
       setAndCacheData((prev) => {
         if (!prev) return prev;
         return {
@@ -965,9 +918,10 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      await fetch(`/api/notes/${noteId}`, { method: "DELETE" });
+      enqueueOfflineOp({ type: "note_delete", noteId });
+      scheduleQueueFlush("toggle");
     },
-    [clearNoteTimers, setAndCacheData]
+    [scheduleQueueFlush, setAndCacheData]
   );
 
   const entriesList = useMemo(() => {
@@ -1003,12 +957,15 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       data,
       loading,
       isFetching,
+      isOnline,
+      pendingSyncCount,
       error,
       saveState,
       todayISO,
       currentDayNumber,
       entriesList,
       notes,
+      noteIdMap,
       isViewingArchivedCycle,
       getEntry,
       reload,
@@ -1035,12 +992,15 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       data,
       loading,
       isFetching,
+      isOnline,
+      pendingSyncCount,
       error,
       saveState,
       todayISO,
       currentDayNumber,
       entriesList,
       notes,
+      noteIdMap,
       isViewingArchivedCycle,
       getEntry,
       reload,

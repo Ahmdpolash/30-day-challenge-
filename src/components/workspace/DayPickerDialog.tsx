@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { Feather, Lock, PlusCircle } from "lucide-react";
+import { Download, Feather, Lock, PlusCircle } from "lucide-react";
 import { getDayCompletion } from "@/config/goals";
 import { useJournal } from "@/hooks/useJournal";
+import { usePwa } from "@/components/layout/PwaProvider";
 import {
   formatDayNumber,
   formatShortDate,
@@ -36,11 +37,13 @@ export function DayPickerDialog({
     data,
     entriesList,
     todayISO,
+    isOnline,
     isViewingArchivedCycle,
     switchCycle,
     updateStartDate,
     startNewCycle,
   } = useJournal();
+  const { canInstall, promptInstall } = usePwa();
 
   const [draftDate, setDraftDate] = useState<string | null>(null);
   const [confirmNewCycle, setConfirmNewCycle] = useState(false);
@@ -229,15 +232,30 @@ export function DayPickerDialog({
                 </div>
               </div>
             ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
+                disabled={!isOnline}
                 onClick={() => setConfirmNewCycle(true)}
-                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-45 transition-colors cursor-pointer"
               >
                 <PlusCircle className="h-3.5 w-3.5" />
                 Archive &amp; start Cycle{" "}
                 {formatDayNumber(activeCycle.cycleNumber + 1)} today
               </button>
+
+              {canInstall && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void promptInstall()}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Install App
+                </Button>
+              )}
+            </div>
             )}
           </div>
         )}

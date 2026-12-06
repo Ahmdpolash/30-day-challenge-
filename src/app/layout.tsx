@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import {
   Aref_Ruqaa,
   Atma,
@@ -13,6 +13,7 @@ import {
 } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/layout/ThemeProvider";
+import { PwaProvider } from "@/components/layout/PwaProvider";
 import { JournalProvider } from "@/hooks/useJournal";
 
 const inter = Inter({
@@ -86,6 +87,29 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "Sabr · صبر",
   description: "Personal daily discipline, diary & notes.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Sabr",
+  },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f2eee6" },
+    { media: "(prefers-color-scheme: dark)", color: "#100f0d" },
+  ],
 };
 
 export default function RootLayout({
@@ -112,7 +136,9 @@ export default function RootLayout({
     >
       <body className="min-h-screen antialiased">
         <ThemeProvider>
-          <JournalProvider>{children}</JournalProvider>
+          <PwaProvider>
+            <JournalProvider>{children}</JournalProvider>
+          </PwaProvider>
         </ThemeProvider>
       </body>
     </html>

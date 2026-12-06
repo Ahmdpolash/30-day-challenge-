@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 
 interface NotesViewProps {
   notes: NoteRecord[];
+  noteIdMap: Record<string, string>;
   saveState: SaveState;
   onCreateNote: (mode?: NoteMode) => Promise<NoteRecord | null>;
   onUpdateNote: (noteId: string, patch: NotePatch, immediate?: boolean) => void;
@@ -60,6 +61,7 @@ function isNoteEmpty(note: NoteRecord): boolean {
 
 export function NotesView({
   notes,
+  noteIdMap,
   saveState,
   onCreateNote,
   onUpdateNote,
@@ -75,9 +77,14 @@ export function NotesView({
   const paragraphRef = useRef<HTMLTextAreaElement | null>(null);
   const itemInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
+  const resolvedOpenId = openNoteId ? noteIdMap[openNoteId] ?? openNoteId : null;
+
   const activeNote = useMemo(
-    () => (openNoteId ? notes.find((n) => n.id === openNoteId) ?? null : null),
-    [notes, openNoteId]
+    () =>
+      resolvedOpenId
+        ? notes.find((n) => n.id === resolvedOpenId) ?? null
+        : null,
+    [notes, resolvedOpenId]
   );
 
   // Auto-size paragraph diary textarea cleanly to 36px ruled lines
@@ -330,7 +337,9 @@ export function NotesView({
               <span>{formatNoteDate(activeNote.updatedAt)}</span>
               <span>
                 {saveState === "saving" ? (
-                  "Saving..."
+                  "Saving…"
+                ) : saveState === "offline" ? (
+                  "Saved offline"
                 ) : saveState === "error" ? (
                   <span className="text-red-600 dark:text-red-400">
                     Sync error

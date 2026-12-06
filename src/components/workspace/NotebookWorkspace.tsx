@@ -14,6 +14,7 @@ import {
   RefreshCw,
   StickyNote,
   Sun,
+  WifiOff,
 } from "lucide-react";
 import { useJournal } from "@/hooks/useJournal";
 import { useTheme } from "@/components/layout/ThemeProvider";
@@ -50,12 +51,15 @@ export function NotebookWorkspace() {
     data,
     loading,
     isFetching,
+    isOnline,
+    pendingSyncCount,
     error,
     saveState,
     todayISO,
     currentDayNumber,
     entriesList,
     notes,
+    noteIdMap,
     isViewingArchivedCycle,
     getEntry,
     reload,
@@ -288,20 +292,31 @@ export function NotebookWorkspace() {
             </button>
           </div>
 
-          {/* Quiet save indicator + theme toggle */}
-          <div className="flex items-center gap-1 shrink-0">
-            {saveState === "saving" && (
+          {/* Quiet offline / sync indicator + theme toggle */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isOnline ? (
+              <span
+                title={
+                  pendingSyncCount > 0
+                    ? `Offline · ${pendingSyncCount} change(s) saved on device, will sync automatically`
+                    : "Offline · changes save on device and sync automatically"
+                }
+                className="inline-flex items-center gap-1 rounded-md bg-surface-subtle px-1.5 py-1 text-[10.5px] text-muted-foreground"
+              >
+                <WifiOff className="h-3 w-3" />
+                <span className="hidden sm:inline">Offline</span>
+              </span>
+            ) : saveState === "saving" ? (
               <span
                 title="Syncing to database..."
                 className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse"
               />
-            )}
-            {saveState === "error" && (
+            ) : saveState === "error" ? (
               <span
-                title="Sync error — check connection"
-                className="h-1.5 w-1.5 rounded-full bg-red-500"
+                title="Sync paused — will retry automatically"
+                className="h-1.5 w-1.5 rounded-full bg-amber-500"
               />
-            )}
+            ) : null}
             <button
               type="button"
               onClick={toggleTheme}
@@ -377,6 +392,7 @@ export function NotebookWorkspace() {
         ) : activeTab === "notes" ? (
           <NotesView
             notes={notes}
+            noteIdMap={noteIdMap}
             saveState={saveState}
             onCreateNote={createNote}
             onUpdateNote={updateNote}

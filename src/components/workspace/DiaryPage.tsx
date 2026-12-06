@@ -291,7 +291,9 @@ export function DiaryPage({
         <div className="flex items-center gap-3 font-mono text-[11px]">
           {wordCount > 0 && <span>{wordCount} words</span>}
           {saveState === "saving" ? (
-            <span className="text-muted-foreground">Saving...</span>
+            <span className="text-muted-foreground">Saving…</span>
+          ) : saveState === "offline" ? (
+            <span className="text-muted-foreground">Saved offline</span>
           ) : saveState === "error" ? (
             <span className="text-red-600 dark:text-red-400">Sync error</span>
           ) : entry.diaryText.trim().length > 0 ? (
