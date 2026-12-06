@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useJournal } from "@/hooks/useJournal";
 import { useTheme } from "@/components/layout/ThemeProvider";
+import { usePinLock } from "@/components/layout/PinLockProvider";
 import {
   formatDayNumber,
   formatShortDate,
@@ -81,6 +82,7 @@ export function NotebookWorkspace() {
     deleteNote,
   } = useJournal();
   const { theme, toggleTheme } = useTheme();
+  const { lockNow } = usePinLock();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("goals");
   const [dayNav, setDayNav] = useState<{
@@ -317,6 +319,18 @@ export function NotebookWorkspace() {
                 className="h-1.5 w-1.5 rounded-full bg-amber-500"
               />
             ) : null}
+            <button
+              type="button"
+              onClick={async () => {
+                await flushAllSaves();
+                await lockNow();
+              }}
+              aria-label="Lock Sabr"
+              title="Lock Sabr now"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground transition-colors cursor-pointer"
+            >
+              <Lock className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={toggleTheme}

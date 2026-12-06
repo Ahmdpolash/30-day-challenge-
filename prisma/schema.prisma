@@ -79,3 +79,14 @@ model Note {
   @@index([pinned, updatedAt])
 }
 
+model AppSecurity {
+  id           String   @id @default("default")
+  pinSalt      String
+  pinHash      String
+  offlineSalt  String
+  offlineHash  String
+  sessionHours Float    @default(2.5)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+

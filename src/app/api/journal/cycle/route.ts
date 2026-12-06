@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDateForDayNumber } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
+import { requireUnlockedSession } from "@/lib/server/auth";
 import {
   getJournalPayload,
   sanitizeISODate,
 } from "@/lib/server/journal-service";
 
 export async function PATCH(request: NextRequest) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const body = (await request.json()) as {
       cycleId?: string;
@@ -55,6 +59,9 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const body = (await request.json()) as { todayISO?: string };
     const todayISO = sanitizeISODate(body.todayISO);

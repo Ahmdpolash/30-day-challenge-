@@ -14,6 +14,7 @@ import {
 import "./globals.css";
 import { ThemeProvider } from "@/components/layout/ThemeProvider";
 import { PwaProvider } from "@/components/layout/PwaProvider";
+import { PinLockProvider } from "@/components/layout/PinLockProvider";
 import { JournalProvider } from "@/hooks/useJournal";
 
 const inter = Inter({
@@ -137,7 +138,9 @@ export default function RootLayout({
       <body className="min-h-screen antialiased">
         <ThemeProvider>
           <PwaProvider>
-            <JournalProvider>{children}</JournalProvider>
+            <PinLockProvider>
+              <JournalProvider>{children}</JournalProvider>
+            </PinLockProvider>
           </PwaProvider>
         </ThemeProvider>
       </body>

@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireUnlockedSession } from "@/lib/server/auth";
 
 export async function POST(request: NextRequest) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const body = (await request.json()) as {
       categoryId?: string;

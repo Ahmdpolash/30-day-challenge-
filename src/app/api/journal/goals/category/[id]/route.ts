@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireUnlockedSession } from "@/lib/server/auth";
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const { id } = await context.params;
     const body = (await request.json()) as { title?: string };
@@ -29,9 +33,12 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const { id } = await context.params;
     const existing = await prisma.goalCategory.findUnique({ where: { id } });

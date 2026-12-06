@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { requireUnlockedSession } from "@/lib/server/auth";
 import {
   normalizeNoteItems,
   sanitizeNoteMode,
   toNoteRecord,
 } from "@/lib/server/journal-service";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const notes = await prisma.note.findMany({
       orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
@@ -25,6 +29,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const body = (await request.json().catch(() => ({}))) as {
       title?: string;

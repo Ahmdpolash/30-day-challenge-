@@ -197,6 +197,12 @@ export interface FlushResult {
 
 let activeFlushPromise: Promise<FlushResult> | null = null;
 
+function notifySessionExpired() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("sabr:session-expired"));
+  }
+}
+
 async function executeSingleOp(
   op: OfflineOp,
   callbacks: FlushCallbacks,
@@ -218,6 +224,10 @@ async function executeSingleOp(
           diaryText: op.entry.diaryText,
         }),
       });
+      if (res.status === 401) {
+        notifySessionExpired();
+        return "retry";
+      }
       if (res.status >= 500) return "retry";
       if (!res.ok) return "drop";
       const saved = (await res.json()) as DailyEntry;
@@ -237,6 +247,10 @@ async function executeSingleOp(
           pinned: op.note.pinned,
         }),
       });
+      if (res.status === 401) {
+        notifySessionExpired();
+        return "retry";
+      }
       if (res.status >= 500) return "retry";
       if (!res.ok) return "drop";
       const saved = (await res.json()) as NoteRecord;
@@ -267,6 +281,10 @@ async function executeSingleOp(
           pinned: op.note.pinned,
         }),
       });
+      if (res.status === 401) {
+        notifySessionExpired();
+        return "retry";
+      }
       if (res.status >= 500) return "retry";
       if (!res.ok) return "drop";
       const saved = (await res.json()) as NoteRecord;
@@ -278,6 +296,10 @@ async function executeSingleOp(
       const res = await fetch(`/api/notes/${op.noteId}`, {
         method: "DELETE",
       });
+      if (res.status === 401) {
+        notifySessionExpired();
+        return "retry";
+      }
       if (res.status >= 500) return "retry";
       return "ok";
     }

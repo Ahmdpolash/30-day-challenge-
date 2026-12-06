@@ -144,6 +144,13 @@ async function requestJournalPayload(
     cache: "no-store",
   });
 
+  if (res.status === 401) {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("sabr:session-expired"));
+    }
+    throw new Error("SESSION_LOCKED");
+  }
+
   if (!res.ok) {
     throw new Error(`Failed to load (${res.status})`);
   }

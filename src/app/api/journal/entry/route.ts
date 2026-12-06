@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireUnlockedSession } from "@/lib/server/auth";
 import {
   sanitizeISODate,
   upsertDailyEntry,
@@ -6,6 +7,9 @@ import {
 import type { PrayerStatus } from "@/types/journal";
 
 export async function PATCH(request: NextRequest) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   try {
     const body = (await request.json()) as {
       cycleId?: string;

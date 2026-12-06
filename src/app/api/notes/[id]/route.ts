@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { requireUnlockedSession } from "@/lib/server/auth";
 import {
   normalizeNoteItems,
   sanitizeNoteMode,
@@ -11,6 +12,9 @@ export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   const { id } = await context.params;
   try {
     const body = (await request.json()) as {
@@ -51,9 +55,12 @@ export async function PATCH(
 export const POST = PATCH;
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const denied = requireUnlockedSession(request);
+  if (denied) return denied;
+
   const { id } = await context.params;
   try {
     await prisma.note.delete({ where: { id } });
