@@ -12,6 +12,7 @@ import {
   Lock,
   Moon,
   RefreshCw,
+  StickyNote,
   Sun,
 } from "lucide-react";
 import { useJournal } from "@/hooks/useJournal";
@@ -23,12 +24,14 @@ import {
 } from "@/lib/dates";
 import { GoalsSheet } from "@/components/workspace/GoalsSheet";
 import { DiaryPage } from "@/components/workspace/DiaryPage";
+import { NotesView } from "@/components/workspace/NotesView";
 import { MiniProgressSheet } from "@/components/workspace/MiniProgressSheet";
 import { DayPickerDialog } from "@/components/workspace/DayPickerDialog";
+import { WorkspaceSkeleton } from "@/components/workspace/WorkspaceSkeleton";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-type WorkspaceTab = "goals" | "diary" | "progress";
+type WorkspaceTab = "goals" | "diary" | "notes" | "progress";
 
 const TABS: {
   id: WorkspaceTab;
@@ -37,6 +40,7 @@ const TABS: {
 }[] = [
   { id: "goals", label: "Goals", icon: CheckSquare },
   { id: "diary", label: "Diary", icon: BookOpen },
+  { id: "notes", label: "Notes", icon: StickyNote },
   { id: "progress", label: "Progress", icon: BarChart2 },
 ];
 
@@ -49,10 +53,12 @@ export function NotebookWorkspace() {
     todayISO,
     currentDayNumber,
     entriesList,
+    notes,
     isViewingArchivedCycle,
     getEntry,
     reload,
     switchCycle,
+    flushAllSaves,
     togglePrayer,
     toggleTask,
     updateTaskNote,
@@ -63,6 +69,9 @@ export function NotebookWorkspace() {
     addCategory,
     renameCategory,
     deleteCategory,
+    createNote,
+    updateNote,
+    deleteNote,
   } = useJournal();
   const { theme, toggleTheme } = useTheme();
 
@@ -120,7 +129,16 @@ export function NotebookWorkspace() {
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable);
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey || pickerOpen) return;
+      if (
+        isTyping ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        pickerOpen ||
+        activeTab === "notes"
+      ) {
+        return;
+      }
 
       if (e.key === "ArrowLeft" && selectedDay > 1) {
         goToDay(selectedDay - 1);
@@ -130,22 +148,10 @@ export function NotebookWorkspace() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedDay, maxAccessibleDay, pickerOpen, goToDay]);
+  }, [selectedDay, maxAccessibleDay, pickerOpen, activeTab, goToDay]);
 
   if (loading && !data) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-background px-6">
-        <div className="w-full max-w-2xl space-y-4">
-          <div className="h-6 w-40 rounded bg-surface-subtle animate-pulse" />
-          <div className="rounded-2xl border border-border bg-surface p-6 space-y-3">
-            <div className="h-5 w-32 rounded bg-surface-subtle animate-pulse" />
-            <div className="h-10 w-full rounded bg-surface-subtle/70 animate-pulse" />
-            <div className="h-10 w-full rounded bg-surface-subtle/70 animate-pulse" />
-            <div className="h-10 w-3/4 rounded bg-surface-subtle/70 animate-pulse" />
-          </div>
-        </div>
-      </div>
-    );
+    return <WorkspaceSkeleton />;
   }
 
   if (error || !data || !entry) {
@@ -170,7 +176,7 @@ export function NotebookWorkspace() {
       {/* Slim sticky top bar */}
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md">
         <div className="mx-auto flex h-13 max-w-3xl items-center justify-between gap-2 px-3.5 sm:px-6">
-          {/* Desktop 3-tab switch */}
+          {/* Desktop 4-tab switch */}
           <div
             role="tablist"
             aria-label="Workspace view"
@@ -187,7 +193,7 @@ export function NotebookWorkspace() {
                   aria-selected={isActive}
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
                     isActive
                       ? "bg-accent text-accent-foreground"
                       : "text-muted-foreground hover:text-foreground"
@@ -220,7 +226,7 @@ export function NotebookWorkspace() {
             <button
               type="button"
               onClick={() => setPickerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-foreground hover:bg-surface-subtle transition-colors cursor-pointer"
               title="Open 30-day calendar & cycles"
             >
               <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -269,7 +275,7 @@ export function NotebookWorkspace() {
       </header>
 
       {/* Archived cycle notice bar when viewing a completed past cycle */}
-      {isViewingArchivedCycle && (
+      {isViewingArchivedCycle && activeTab !== "notes" && (
         <div className="border-b border-border bg-surface-subtle/60 px-4 py-2 text-center text-xs text-foreground-secondary">
           Viewing archived{" "}
           <strong>Cycle {formatDayNumber(data.activeCycle.cycleNumber)}</strong>{" "}
@@ -324,6 +330,15 @@ export function NotebookWorkspace() {
             onChangeText={(value) => updateDiaryText(selectedDay, value)}
             onSelectDay={goToDay}
           />
+        ) : activeTab === "notes" ? (
+          <NotesView
+            notes={notes}
+            saveState={saveState}
+            onCreateNote={createNote}
+            onUpdateNote={updateNote}
+            onDeleteNote={deleteNote}
+            onFlushSaves={flushAllSaves}
+          />
         ) : (
           <MiniProgressSheet
             entries={entriesList}
@@ -341,9 +356,9 @@ export function NotebookWorkspace() {
       {/* Apple iOS-style floating liquid glass bottom navbar (mobile only) */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 md:hidden pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2 md:hidden pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="apple-glass-dock flex items-center gap-1 rounded-full p-1.5">
+        <div className="apple-glass-dock grid grid-cols-4 gap-0.5 rounded-full p-1.5">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -353,7 +368,7 @@ export function NotebookWorkspace() {
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors cursor-pointer select-none",
+                  "relative flex flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[10.5px] font-medium transition-colors cursor-pointer select-none",
                   isActive
                     ? "text-accent"
                     : "text-foreground-secondary/80 hover:text-foreground"
@@ -371,7 +386,7 @@ export function NotebookWorkspace() {
                   />
                 )}
                 <Icon className="relative z-10 h-4 w-4" />
-                <span className="relative z-10">{tab.label}</span>
+                <span className="relative z-10 leading-none">{tab.label}</span>
               </button>
             );
           })}

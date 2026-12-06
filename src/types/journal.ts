@@ -2,6 +2,8 @@ export type PrayerId = "fajr" | "dhuhr" | "asr" | "maghrib" | "isha";
 
 export type DayTemporalStatus = "past" | "today" | "upcoming";
 
+export type NoteMode = "paragraph" | "list" | "checkbox";
+
 export interface PrayerStatus {
   fajr: boolean;
   dhuhr: boolean;
@@ -46,10 +48,28 @@ export interface DailyEntry {
   updatedAt: string;
 }
 
+export interface NoteItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
+export interface NoteRecord {
+  id: string;
+  title: string;
+  mode: NoteMode;
+  content: string;
+  items: NoteItem[];
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface JournalPayload {
   activeCycle: CycleSummary;
   latestCycleId: string;
   cycles: CycleSummary[];
   goals: GoalCategory[];
   entries: Record<number, DailyEntry>;
+  notes: NoteRecord[];
 }

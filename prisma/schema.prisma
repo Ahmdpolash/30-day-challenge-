@@ -65,3 +65,16 @@ model DailyEntry {
   @@index([date])
 }
 
+model Note {
+  id        String   @id @default(cuid())
+  title     String   @default("")
+  mode      String   @default("paragraph") // "paragraph" | "list" | "checkbox"
+  content   String   @default("")
+  items     Json     @default("[]")
+  pinned    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([pinned, updatedAt])
+}
+

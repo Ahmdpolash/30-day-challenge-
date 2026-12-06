@@ -7,17 +7,74 @@ import type {
   DailyEntry,
   GoalCategory,
   JournalPayload,
+  NoteItem,
+  NoteMode,
+  NoteRecord,
   PrayerStatus,
 } from "@/types/journal";
 
 const TOTAL_DAYS_PER_CYCLE = 30;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+async function withNeonRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const code =
+      err instanceof Prisma.PrismaClientKnownRequestError ? err.code : "";
+    if (code === "P1001" || code === "P1017" || code === "P2024") {
+      await new Promise((r) => setTimeout(r, 350));
+      return await fn();
+    }
+    throw err;
+  }
+}
+
 export function sanitizeISODate(input: string | null | undefined): string {
   if (input && ISO_DATE_RE.test(input)) {
     return input;
   }
   return getTodayISODate();
+}
+
+export function sanitizeNoteMode(input: unknown): NoteMode {
+  if (input === "list" || input === "checkbox" || input === "paragraph") {
+    return input;
+  }
+  return "paragraph";
+}
+
+export function normalizeNoteItems(val: Prisma.JsonValue | unknown): NoteItem[] {
+  if (!Array.isArray(val)) return [];
+  return val
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, index) => ({
+      id: typeof item.id === "string" && item.id ? item.id : `item_${index}`,
+      text: typeof item.text === "string" ? item.text : "",
+      checked: Boolean(item.checked),
+    }));
+}
+
+export function toNoteRecord(n: {
+  id: string;
+  title: string;
+  mode: string;
+  content: string;
+  items: Prisma.JsonValue;
+  pinned: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}): NoteRecord {
+  return {
+    id: n.id,
+    title: n.title,
+    mode: sanitizeNoteMode(n.mode),
+    content: n.content,
+    items: normalizeNoteItems(n.items),
+    pinned: n.pinned,
+    createdAt: n.createdAt.toISOString(),
+    updatedAt: n.updatedAt.toISOString(),
+  };
 }
 
 function toCycleSummary(c: {
@@ -46,14 +103,7 @@ function asRecord<T>(val: Prisma.JsonValue): Record<string, T> {
   return {};
 }
 
-/**
- * Populates the user's initial 9 goal categories into PostgreSQL once
- * when the database is brand new. Never overwrites user edits afterwards.
- */
-export async function ensureGoalsInitialized(): Promise<void> {
-  const count = await prisma.goalCategory.count();
-  if (count > 0) return;
-
+async function seedDefaultGoalsOnce(): Promise<void> {
   const categoriesData = DEFAULT_GOALS.map((cat, i) => ({
     id: cat.id,
     title: cat.title,
@@ -83,82 +133,78 @@ export async function ensureGoalsInitialized(): Promise<void> {
   ]);
 }
 
-/**
- * Ensures an active 30-day cycle exists for `todayISO`.
- * - If no cycle exists yet -> creates Cycle 1 starting on `todayISO`.
- * - If the latest cycle has finished (`todayISO > endDate`) -> automatically
- *   archives it in place and creates Cycle N+1 starting fresh on `todayISO`.
- */
-export async function ensureActiveCycle(todayISO: string) {
-  const latest = await prisma.cycle.findFirst({
-    orderBy: { cycleNumber: "desc" },
-  });
-
-  if (!latest) {
-    try {
-      return await prisma.cycle.create({
-        data: {
-          cycleNumber: 1,
-          startDate: todayISO,
-          totalDays: TOTAL_DAYS_PER_CYCLE,
-        },
+async function createNextCycleSafe(cycleNumber: number, startDate: string) {
+  try {
+    return await prisma.cycle.create({
+      data: {
+        cycleNumber,
+        startDate,
+        totalDays: TOTAL_DAYS_PER_CYCLE,
+      },
+    });
+  } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
+      return await prisma.cycle.findFirstOrThrow({
+        orderBy: { cycleNumber: "desc" },
       });
-    } catch (err) {
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === "P2002"
-      ) {
-        return (await prisma.cycle.findFirstOrThrow({
-          orderBy: { cycleNumber: "desc" },
-        }));
-      }
-      throw err;
     }
+    throw err;
   }
-
-  const latestEndDate = addDays(latest.startDate, latest.totalDays - 1);
-  if (todayISO > latestEndDate) {
-    try {
-      return await prisma.cycle.create({
-        data: {
-          cycleNumber: latest.cycleNumber + 1,
-          startDate: todayISO,
-          totalDays: TOTAL_DAYS_PER_CYCLE,
-        },
-      });
-    } catch (err) {
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === "P2002"
-      ) {
-        return (await prisma.cycle.findFirstOrThrow({
-          orderBy: { cycleNumber: "desc" },
-        }));
-      }
-      throw err;
-    }
-  }
-
-  return latest;
 }
 
+/**
+ * Parallelized fast loader: fetches cycles, goals, and notes in one batch,
+ * auto-initializing defaults or rolling over to Cycle N+1 only when needed.
+ */
 export async function getJournalPayload(
   todayISO: string,
   requestedCycleId?: string | null
 ): Promise<JournalPayload> {
-  await ensureGoalsInitialized();
-  const latestCycle = await ensureActiveCycle(todayISO);
+  const [initialCycles, initialGoals, dbNotes] = await withNeonRetry(() =>
+    prisma.$transaction([
+      prisma.cycle.findMany({ orderBy: { cycleNumber: "asc" } }),
+      prisma.goalCategory.findMany({
+        orderBy: { sortOrder: "asc" },
+        include: { tasks: { orderBy: { sortOrder: "asc" } } },
+      }),
+      prisma.note.findMany({
+        orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
+      }),
+    ])
+  );
 
-  const [allCycles, dbGoals] = await Promise.all([
-    prisma.cycle.findMany({ orderBy: { cycleNumber: "asc" } }),
-    prisma.goalCategory.findMany({
+  let allCycles = initialCycles;
+  let dbGoals = initialGoals;
+
+  // Initialize default goals only on very first boot
+  if (dbGoals.length === 0) {
+    await seedDefaultGoalsOnce();
+    dbGoals = await prisma.goalCategory.findMany({
       orderBy: { sortOrder: "asc" },
-      include: {
-        tasks: { orderBy: { sortOrder: "asc" } },
-      },
-    }),
-  ]);
+      include: { tasks: { orderBy: { sortOrder: "asc" } } },
+    });
+  }
 
+  // Ensure Cycle 1 exists, or automatically roll over to Cycle N+1 after Day 30 ends
+  if (allCycles.length === 0) {
+    const created = await createNextCycleSafe(1, todayISO);
+    allCycles = [created];
+  } else {
+    const latest = allCycles[allCycles.length - 1];
+    const latestEnd = addDays(latest.startDate, latest.totalDays - 1);
+    if (todayISO > latestEnd) {
+      const nextCycle = await createNextCycleSafe(
+        latest.cycleNumber + 1,
+        todayISO
+      );
+      allCycles = [...allCycles, nextCycle];
+    }
+  }
+
+  const latestCycle = allCycles[allCycles.length - 1];
   const selectedCycle =
     (requestedCycleId
       ? allCycles.find((c) => c.id === requestedCycleId)
@@ -230,6 +276,7 @@ export async function getJournalPayload(
     cycles: allCycles.map(toCycleSummary),
     goals,
     entries,
+    notes: dbNotes.map(toNoteRecord),
   };
 }
 
@@ -319,4 +366,3 @@ export async function upsertDailyEntry(
     updatedAt: saved.updatedAt.toISOString(),
   };
 }
-
