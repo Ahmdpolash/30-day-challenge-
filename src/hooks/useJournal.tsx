@@ -542,14 +542,33 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       if (!navigator.onLine) return;
 
       const msSinceLastPull = Date.now() - lastSyncPullAtRef.current;
-      // Pull fresh Neon DB state on date change or when returning to the app (throttled to 8s)
-      if (dateChanged || (forcePull && msSinceLastPull > 8_000)) {
+      const hasPendingLocal = getOfflineQueueCount() > 0;
+
+      // Flush local offline queue first if anything is pending
+      if (hasPendingLocal) {
+        void drainQueueToServer().then((res) => {
+          if (res.remainingCount === 0 && (dateChanged || forcePull)) {
+            void fetchJournal(
+              latestToday,
+              dateChanged ? undefined : activeCycleIdRef.current
+            );
+          }
+        });
+        return;
+      }
+
+      // Pull fresh Neon DB state on date change, foreground return (>3s), or background poll (>25s)
+      if (
+        dateChanged ||
+        (forcePull && msSinceLastPull > 3_000) ||
+        (!forcePull &&
+          document.visibilityState === "visible" &&
+          msSinceLastPull > 25_000)
+      ) {
         void fetchJournal(
           latestToday,
           dateChanged ? undefined : activeCycleIdRef.current
         );
-      } else if (getOfflineQueueCount() > 0) {
-        void drainQueueToServer();
       }
     };
 
@@ -557,7 +576,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
 
     const retryInterval = window.setInterval(() => {
       checkDateAndSync(false);
-    }, 30_000);
+    }, 25_000);
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);

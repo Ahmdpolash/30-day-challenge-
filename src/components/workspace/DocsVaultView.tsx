@@ -94,25 +94,18 @@ export function DocsVaultView({ isOnline }: DocsVaultViewProps) {
     []
   );
 
-  // Instant offline-first load + background sync from Neon PostgreSQL
+  // Instant offline-first load + cross-device sync on mount, focus, and reconnect
   useEffect(() => {
     let active = true;
+    let lastPullAt = 0;
 
-    const load = async () => {
-      const localList = readCachedVaultMetaList();
-      const localCached = await listOfflineCachedIds();
-      if (!active) return;
-
-      if (localList.length > 0) {
-        setFiles(localList);
-        setLoading(false);
-      }
-      setCachedIds(localCached);
-
+    const pullServerDocs = async (force = false) => {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         setLoading(false);
         return;
       }
+      if (!force && Date.now() - lastPullAt < 3_000) return;
+      lastPullAt = Date.now();
 
       try {
         const res = await fetch("/api/vault", { cache: "no-store" });
@@ -123,7 +116,20 @@ export function DocsVaultView({ isOnline }: DocsVaultViewProps) {
         }
         if (res.ok) {
           const serverList = (await res.json()) as VaultFileMeta[];
+          const serverIds = new Set(serverList.map((f) => f.id));
+          const localCached = await listOfflineCachedIds();
+
+          // Prune IndexedDB copies for docs deleted from another device
+          for (const id of localCached) {
+            if (!serverIds.has(id)) {
+              await deleteVaultBlobOffline(id);
+              localCached.delete(id);
+            }
+          }
+
+          if (!active) return;
           setFiles(serverList);
+          setCachedIds(new Set(localCached));
           writeCachedVaultMetaList(serverList);
           void cacheMissingDocsInBackground(serverList, localCached);
         }
@@ -134,9 +140,36 @@ export function DocsVaultView({ isOnline }: DocsVaultViewProps) {
       }
     };
 
-    void load();
+    const boot = async () => {
+      const localList = readCachedVaultMetaList();
+      const localCached = await listOfflineCachedIds();
+      if (!active) return;
+
+      if (localList.length > 0) {
+        setFiles(localList);
+        setLoading(false);
+      }
+      setCachedIds(localCached);
+      await pullServerDocs(true);
+    };
+
+    void boot();
+
+    const onSyncEvent = () => {
+      if (document.visibilityState === "visible") {
+        void pullServerDocs(false);
+      }
+    };
+
+    window.addEventListener("focus", onSyncEvent);
+    window.addEventListener("online", onSyncEvent);
+    document.addEventListener("visibilitychange", onSyncEvent);
+
     return () => {
       active = false;
+      window.removeEventListener("focus", onSyncEvent);
+      window.removeEventListener("online", onSyncEvent);
+      document.removeEventListener("visibilitychange", onSyncEvent);
     };
   }, [cacheMissingDocsInBackground]);
 
