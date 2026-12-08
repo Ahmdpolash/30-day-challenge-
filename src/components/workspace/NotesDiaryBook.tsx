@@ -16,11 +16,10 @@ import {
   BookMarked,
   Check,
   FileText,
-  Plus,
   Type,
 } from "lucide-react";
 import type { SaveState } from "@/hooks/useJournal";
-import { formatDayNumber, formatSavedTime, formatShortDate } from "@/lib/dates";
+import { formatSavedTime } from "@/lib/dates";
 import type { NotebookPageRecord } from "@/types/journal";
 import { cn } from "@/lib/utils";
 
@@ -28,7 +27,11 @@ type DiaryFontId = "classic" | "handwritten" | "clean" | "editorial";
 
 const DIARY_FONTS: { id: DiaryFontId; label: string; className: string }[] = [
   { id: "classic", label: "Classic", className: "diary-font-classic" },
-  { id: "handwritten", label: "Handwritten", className: "diary-font-handwritten" },
+  {
+    id: "handwritten",
+    label: "Handwritten",
+    className: "diary-font-handwritten",
+  },
   { id: "clean", label: "Clean", className: "diary-font-clean" },
   { id: "editorial", label: "Book", className: "diary-font-editorial" },
 ];
@@ -39,7 +42,9 @@ const fontListeners = new Set<() => void>();
 function readStoredFont(): DiaryFontId {
   if (typeof window === "undefined") return "classic";
   try {
-    const val = window.localStorage.getItem(FONT_STORAGE_KEY) as DiaryFontId | null;
+    const val = window.localStorage.getItem(
+      FONT_STORAGE_KEY
+    ) as DiaryFontId | null;
     if (val && DIARY_FONTS.some((f) => f.id === val)) return val;
     return "classic";
   } catch {
@@ -65,9 +70,14 @@ function saveFont(next: DiaryFontId) {
   }
 }
 
+function formatPageNumber(num: number): string {
+  return String(num).padStart(2, "0");
+}
+
+const INITIAL_TOTAL_PAGES = 100;
 const LINE_HEIGHT_PX = 36;
 const LINES_PER_PAGE = 16;
-const PAGE_HEIGHT_PX = LINE_HEIGHT_PX * LINES_PER_PAGE; // 576px exact 16-line physical sheet
+const PAGE_HEIGHT_PX = LINE_HEIGHT_PX * LINES_PER_PAGE; // 576px exact 16-line sheet
 
 const pageTurnVariants = {
   enter: (direction: number) =>
@@ -137,7 +147,7 @@ export function NotesDiaryBook({
   onEnsurePage,
   onUpdatePage,
 }: NotesDiaryBookProps) {
-  // Default to the latest written page (or Page 1)
+  // Open to the latest page that has content, or Page 01 if brand new
   const initialPageNum = useMemo(() => {
     const written = pages.filter(
       (p) => p.content.trim().length > 0 || p.title.trim().length > 0
@@ -154,6 +164,7 @@ export function NotesDiaryBook({
   });
   const [ruled, setRuled] = useState(true);
   const [showIndex, setShowIndex] = useState(false);
+  const [indexFilter, setIndexFilter] = useState<"all" | "written">("all");
 
   const fontId = useSyncExternalStore<DiaryFontId>(
     subscribeFont,
@@ -169,16 +180,33 @@ export function NotesDiaryBook({
 
   const activePageNumber = Math.max(1, nav.page ?? initialPageNum);
 
+  // Always starts with 100 free pages; expands automatically if you ever write past 100
   const totalPages = useMemo(() => {
-    const maxExisting = pages.reduce(
+    const maxStored = pages.reduce(
       (max, p) => Math.max(max, p.pageNumber),
-      1
+      INITIAL_TOTAL_PAGES
     );
-    return Math.max(maxExisting, activePageNumber);
+    return Math.max(INITIAL_TOTAL_PAGES, maxStored, activePageNumber);
   }, [pages, activePageNumber]);
 
+  const pageMap = useMemo(() => {
+    const map = new Map<number, NotebookPageRecord>();
+    for (const p of pages) {
+      map.set(p.pageNumber, p);
+    }
+    return map;
+  }, [pages]);
+
+  const writtenPages = useMemo(
+    () =>
+      pages.filter(
+        (p) => p.content.trim().length > 0 || p.title.trim().length > 0
+      ),
+    [pages]
+  );
+
   const currentPage: NotebookPageRecord = useMemo(() => {
-    const found = pages.find((p) => p.pageNumber === activePageNumber);
+    const found = pageMap.get(activePageNumber);
     if (found) return found;
     return {
       id: `notebook-page-${activePageNumber}`,
@@ -186,10 +214,10 @@ export function NotesDiaryBook({
       title: "",
       content: "",
       dateLabel: todayISO,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: "",
+      updatedAt: "",
     };
-  }, [pages, activePageNumber, todayISO]);
+  }, [pageMap, activePageNumber, todayISO]);
 
   const goToPage = useCallback(
     (targetPage: number, autoFocus = false) => {
@@ -229,16 +257,19 @@ export function NotesDiaryBook({
     const nextValue = el.value;
     const cursorAtEnd = el.selectionEnd >= nextValue.length - 1;
 
-    // Update immediately
     onUpdatePage(activePageNumber, { content: nextValue });
 
     // Auto-flip to next page when user finishes filling all 16 lines (skip mid-Bangla IME composition)
-    if (!isComposingRef.current && cursorAtEnd && el.scrollHeight > PAGE_HEIGHT_PX + 4) {
-      // Find a clean word/line break near the end so a Bangla/English word isn't sliced in half
+    if (
+      !isComposingRef.current &&
+      cursorAtEnd &&
+      el.scrollHeight > PAGE_HEIGHT_PX + 4
+    ) {
       let splitIdx = nextValue.lastIndexOf("\n");
       if (splitIdx < nextValue.length - 48) {
         const lastSpace = nextValue.lastIndexOf(" ");
-        splitIdx = lastSpace > nextValue.length - 48 ? lastSpace : nextValue.length - 1;
+        splitIdx =
+          lastSpace > nextValue.length - 48 ? lastSpace : nextValue.length - 1;
       }
 
       if (splitIdx > 0) {
@@ -246,7 +277,7 @@ export function NotesDiaryBook({
         const overflowText = nextValue.slice(splitIdx).replace(/^[ \n]+/, "");
 
         const nextNum = activePageNumber + 1;
-        const existingNext = pages.find((p) => p.pageNumber === nextNum);
+        const existingNext = pageMap.get(nextNum);
         const mergedNextContent = existingNext?.content
           ? overflowText
             ? `${overflowText}\n${existingNext.content}`
@@ -320,7 +351,7 @@ export function NotesDiaryBook({
             )}
           </button>
 
-          {/* All Pages index drawer */}
+          {/* 100-Page Index drawer */}
           <button
             type="button"
             onClick={() => setShowIndex((v) => !v)}
@@ -332,17 +363,7 @@ export function NotesDiaryBook({
             )}
           >
             <BookMarked className="h-3 w-3" />
-            Pages ({totalPages})
-          </button>
-
-          {/* Direct + New Page button */}
-          <button
-            type="button"
-            onClick={() => goToPage(totalPages + 1, true)}
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-accent hover:border-accent/50 transition-colors cursor-pointer"
-          >
-            <Plus className="h-3 w-3" />
-            New Page
+            Pages ({writtenPages.length}/{totalPages})
           </button>
         </div>
 
@@ -354,8 +375,9 @@ export function NotesDiaryBook({
             <span className="text-muted-foreground">Saved offline</span>
           ) : saveState === "error" ? (
             <span className="text-red-600 dark:text-red-400">Sync error</span>
-          ) : currentPage.content.trim().length > 0 ||
-            currentPage.title.trim().length > 0 ? (
+          ) : (currentPage.content.trim().length > 0 ||
+              currentPage.title.trim().length > 0) &&
+            currentPage.updatedAt ? (
             <span className="inline-flex items-center gap-1 text-muted-foreground">
               <Check className="h-3 w-3 text-accent" />
               Saved {formatSavedTime(currentPage.updatedAt)}
@@ -364,58 +386,129 @@ export function NotesDiaryBook({
         </div>
       </div>
 
-      {/* Collapsible Pages Index */}
+      {/* Collapsible 100-Page Jump Index */}
       {showIndex && (
-        <div className="rounded-xl border border-border bg-surface p-3 space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>Jump to any diary page</span>
-            <span>Auto-turns when a page fills up</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((num) => {
-              const p = pages.find((x) => x.pageNumber === num);
-              const snippet =
-                p?.title.trim() ||
-                p?.content.trim().split("\n")[0]?.slice(0, 28) ||
-                "Blank page";
-              const isCurrent = num === activePageNumber;
+        <div className="rounded-xl border border-border bg-surface p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center rounded-md border border-border bg-background/80 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setIndexFilter("all")}
+                className={cn(
+                  "rounded px-2.5 py-0.5 transition-colors cursor-pointer",
+                  indexFilter === "all"
+                    ? "bg-accent-soft font-medium text-accent"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                All ({totalPages})
+              </button>
+              <button
+                type="button"
+                onClick={() => setIndexFilter("written")}
+                className={cn(
+                  "rounded px-2.5 py-0.5 transition-colors cursor-pointer",
+                  indexFilter === "written"
+                    ? "bg-accent-soft font-medium text-accent"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                Written ({writtenPages.length})
+              </button>
+            </div>
 
-              return (
-                <button
-                  key={num}
-                  type="button"
-                  onClick={() => {
-                    goToPage(num);
-                    setShowIndex(false);
-                  }}
-                  className={cn(
-                    "flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer",
-                    isCurrent
-                      ? "border-accent bg-accent-soft text-accent"
-                      : "border-border bg-background/60 text-foreground-secondary hover:border-border-strong"
-                  )}
-                >
-                  <div className="flex w-full items-center justify-between gap-1 font-mono text-[11px]">
-                    <span className="font-medium">
-                      Page {formatDayNumber(num)}
-                    </span>
-                    {p?.dateLabel && (
-                      <span className="text-[10px] opacity-70">
-                        {formatShortDate(p.dateLabel)}
-                      </span>
-                    )}
-                  </div>
-                  <span className="mt-0.5 w-full truncate text-[11px] opacity-80">
-                    {snippet}
-                  </span>
-                </button>
-              );
-            })}
+            <span className="text-[11px] text-muted-foreground">
+              No fixed dates · jump to any page
+            </span>
           </div>
+
+          {indexFilter === "written" ? (
+            writtenPages.length === 0 ? (
+              <p className="py-3 text-center text-xs text-muted-foreground">
+                No pages written yet. Start on any page you like.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 max-h-60 overflow-y-auto pr-0.5">
+                {writtenPages.map((p) => {
+                  const snippet =
+                    p.title.trim() ||
+                    p.content.trim().split("\n")[0]?.slice(0, 42) ||
+                    "";
+                  const isCurrent = p.pageNumber === activePageNumber;
+                  return (
+                    <button
+                      key={p.pageNumber}
+                      type="button"
+                      onClick={() => {
+                        goToPage(p.pageNumber);
+                        setShowIndex(false);
+                      }}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer",
+                        isCurrent
+                          ? "border-accent bg-accent-soft text-accent"
+                          : "border-border bg-background/60 text-foreground-secondary hover:border-border-strong"
+                      )}
+                    >
+                      <span className="font-mono text-xs font-medium shrink-0">
+                        P.{formatPageNumber(p.pageNumber)}
+                      </span>
+                      <span className="flex-1 truncate text-xs opacity-85">
+                        {snippet}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10 max-h-60 overflow-y-auto pr-0.5">
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                (num) => {
+                  const p = pageMap.get(num);
+                  const hasContent = Boolean(
+                    p &&
+                      (p.content.trim().length > 0 ||
+                        p.title.trim().length > 0)
+                  );
+                  const isCurrent = num === activePageNumber;
+
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => {
+                        goToPage(num);
+                        setShowIndex(false);
+                      }}
+                      title={
+                        p?.title.trim()
+                          ? `Page ${num} · ${p.title.trim()}`
+                          : `Page ${num}`
+                      }
+                      className={cn(
+                        "relative flex h-9 items-center justify-center rounded-md border font-mono text-xs transition-colors cursor-pointer",
+                        isCurrent
+                          ? "border-accent bg-accent text-accent-foreground font-semibold"
+                          : hasContent
+                          ? "border-accent/45 bg-accent-soft/70 text-accent font-medium hover:border-accent"
+                          : "border-border bg-background/50 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                      )}
+                    >
+                      {formatPageNumber(num)}
+                      {hasContent && !isCurrent && (
+                        <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-accent" />
+                      )}
+                    </button>
+                  );
+                }
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* 3D Physical Notebook Stage */}
+      {/* 3D Physical 100-Page Notebook Stage */}
       <div className="diary-book-stage pb-3 pr-2.5">
         <div className="diary-book-stack">
           {/* Underneath sheet visible during 3D page turn */}
@@ -470,11 +563,11 @@ export function NotesDiaryBook({
                   style={{ backgroundColor: "var(--paper-margin)" }}
                 />
 
-                {/* Printed page header: Page XX + optional title + date */}
-                <header className="relative flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--paper-border)] pl-8 pr-4 pt-6 pb-3.5 sm:pl-20 sm:pr-10 sm:pt-7 sm:pb-4">
-                  <div className="flex flex-1 items-baseline gap-2.5 min-w-[160px]">
+                {/* Clean timeless header — no fixed date, just Page XX and optional topic */}
+                <header className="relative flex items-baseline justify-between gap-3 border-b border-[var(--paper-border)] pl-8 pr-4 pt-6 pb-3.5 sm:pl-20 sm:pr-10 sm:pt-7 sm:pb-4">
+                  <div className="flex flex-1 items-baseline gap-2.5 min-w-0">
                     <span className="font-mono text-xs uppercase tracking-widest opacity-60 shrink-0">
-                      Page {formatDayNumber(activePageNumber)}
+                      Page {formatPageNumber(activePageNumber)}
                     </span>
                     <input
                       type="text"
@@ -484,17 +577,11 @@ export function NotesDiaryBook({
                           title: e.target.value,
                         })
                       }
-                      placeholder="শিরোনাম / Topic (optional)..."
-                      aria-label={`Heading for Page ${activePageNumber}`}
+                      placeholder="শিরোনাম বা তারিখ (ইচ্ছামতো, optional)..."
+                      aria-label={`Optional heading for Page ${activePageNumber}`}
                       className="flex-1 min-w-0 bg-transparent font-serif text-sm sm:text-[15px] text-[var(--paper-ink)] placeholder:italic placeholder:opacity-40 focus:outline-none"
                     />
                   </div>
-
-                  {currentPage.dateLabel && (
-                    <span className="font-serif text-xs sm:text-sm italic opacity-65 shrink-0">
-                      {formatShortDate(currentPage.dateLabel)}
-                    </span>
-                  )}
                 </header>
 
                 {/* Fixed 16-line ruled diary leaf — automatically turns to next page when full */}
@@ -509,9 +596,9 @@ export function NotesDiaryBook({
                     onCompositionEnd={() => {
                       isComposingRef.current = false;
                     }}
-                    placeholder="এখানে আপনার ব্যক্তিগত ডায়েরি লিখুন — পাতা ভরে গেলে অটো পরের পাতায় চলে যাবে..."
+                    placeholder="যেকোনো দিন যা ইচ্ছা লিখুন — বাংলা বা English..."
                     spellCheck={false}
-                    aria-label={`Personal diary page ${activePageNumber}`}
+                    aria-label={`Free notebook diary page ${activePageNumber}`}
                     style={{ height: `${PAGE_HEIGHT_PX}px` }}
                     className={cn(
                       "diary-textarea w-full resize-none overflow-y-auto bg-transparent focus:outline-none placeholder:opacity-40",
@@ -530,15 +617,14 @@ export function NotesDiaryBook({
                       className="inline-flex items-center gap-1.5 hover:opacity-100 hover:text-accent transition-colors cursor-pointer"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" />
-                      Page {formatDayNumber(prevPage)}
+                      Page {formatPageNumber(prevPage)}
                     </button>
                   ) : (
                     <span />
                   )}
 
                   <span className="font-mono text-[11px] opacity-70">
-                    {formatDayNumber(activePageNumber)} /{" "}
-                    {formatDayNumber(totalPages)}
+                    {formatPageNumber(activePageNumber)} / {totalPages}
                   </span>
 
                   <button
@@ -546,9 +632,7 @@ export function NotesDiaryBook({
                     onClick={() => goToPage(nextPage, true)}
                     className="inline-flex items-center gap-1.5 hover:opacity-100 hover:text-accent transition-colors cursor-pointer"
                   >
-                    {nextPage > totalPages
-                      ? `New Page ${formatDayNumber(nextPage)}`
-                      : `Page ${formatDayNumber(nextPage)}`}
+                    Page {formatPageNumber(nextPage)}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </footer>
@@ -557,8 +641,8 @@ export function NotesDiaryBook({
                 <button
                   type="button"
                   onClick={() => goToPage(nextPage, true)}
-                  aria-label={`Turn to Page ${formatDayNumber(nextPage)}`}
-                  title={`Turn to Page ${formatDayNumber(nextPage)}`}
+                  aria-label={`Turn to Page ${formatPageNumber(nextPage)}`}
+                  title={`Turn to Page ${formatPageNumber(nextPage)}`}
                   className="diary-corner-curl z-20"
                 />
               </motion.article>
@@ -569,4 +653,3 @@ export function NotesDiaryBook({
     </div>
   );
 }
-
