@@ -128,3 +128,15 @@ model VaultFile {
   @@index([createdAt])
 }
 
+model NotebookPage {
+  id         String   @id @default(cuid())
+  pageNumber Int      @unique
+  title      String   @default("")
+  content    String   @default("")
+  dateLabel  String   @default("")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([pageNumber])
+}
+

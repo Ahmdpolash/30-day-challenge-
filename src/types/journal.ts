@@ -68,6 +68,16 @@ export interface NoteRecord {
   updatedAt: string;
 }
 
+export interface NotebookPageRecord {
+  id: string;
+  pageNumber: number; // 1, 2, 3, ...
+  title: string;
+  content: string;
+  dateLabel: string; // YYYY-MM-DD
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface JournalPayload {
   activeCycle: CycleSummary;
   latestCycleId: string;
@@ -75,6 +85,7 @@ export interface JournalPayload {
   goals: GoalCategory[];
   entries: Record<number, DailyEntry>;
   notes: NoteRecord[];
+  notebookPages: NotebookPageRecord[];
 }
 
 export type VaultCategory = "id" | "career" | "personal" | "other";

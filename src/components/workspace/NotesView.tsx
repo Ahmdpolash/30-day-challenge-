@@ -7,6 +7,7 @@ import {
   Bell,
   BellOff,
   BellRing,
+  BookOpen,
   Check,
   CheckSquare,
   FolderLock,
@@ -20,20 +21,33 @@ import {
 } from "lucide-react";
 import type { NotePatch, SaveState } from "@/hooks/useJournal";
 import { formatSavedTime, formatShortDate } from "@/lib/dates";
-import type { NoteItem, NoteMode, NoteRecord } from "@/types/journal";
+import type {
+  NotebookPageRecord,
+  NoteItem,
+  NoteMode,
+  NoteRecord,
+} from "@/types/journal";
 import { DocsVaultView } from "@/components/workspace/DocsVaultView";
+import { NotesDiaryBook } from "@/components/workspace/NotesDiaryBook";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface NotesViewProps {
   notes: NoteRecord[];
+  notebookPages: NotebookPageRecord[];
+  todayISO: string;
   noteIdMap: Record<string, string>;
   saveState: SaveState;
   isOnline: boolean;
   onCreateNote: (mode?: NoteMode) => Promise<NoteRecord | null>;
   onUpdateNote: (noteId: string, patch: NotePatch, immediate?: boolean) => void;
   onDeleteNote: (noteId: string) => Promise<void>;
+  onEnsureNotebookPage: (pageNumber: number) => void;
+  onUpdateNotebookPage: (
+    pageNumber: number,
+    patch: { title?: string; content?: string }
+  ) => void;
   onFlushSaves: () => Promise<void>;
   onOpenNotifications: () => void;
 }
@@ -110,16 +124,20 @@ function isNoteEmpty(note: NoteRecord): boolean {
 
 export function NotesView({
   notes,
+  notebookPages,
+  todayISO,
   noteIdMap,
   saveState,
   isOnline,
   onCreateNote,
   onUpdateNote,
   onDeleteNote,
+  onEnsureNotebookPage,
+  onUpdateNotebookPage,
   onFlushSaves,
   onOpenNotifications,
 }: NotesViewProps) {
-  const [section, setSection] = useState<"notes" | "docs">("notes");
+  const [section, setSection] = useState<"notes" | "diary" | "docs">("notes");
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -669,77 +687,111 @@ export function NotesView({
     );
   }
 
-  // --- NOTES & PERSONAL DOCS CONTAINER ---
+  // --- NOTES, PERSONAL MULTI-PAGE DIARY & DOCS CONTAINER ---
+  const sectionBar = (
+    <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div
+        role="tablist"
+        aria-label="Notes, personal diary, and documents"
+        className="inline-flex items-center rounded-lg border border-border bg-surface p-0.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === "notes"}
+          onClick={() => setSection("notes")}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+            section === "notes"
+              ? "bg-accent text-accent-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <StickyNote className="h-3.5 w-3.5" />
+          <span>Notes</span>
+          {notes.length > 0 && (
+            <span className="font-mono text-[10px] opacity-80">
+              ({notes.length})
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === "diary"}
+          onClick={() => setSection("diary")}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+            section === "diary"
+              ? "bg-accent text-accent-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <BookOpen className="h-3.5 w-3.5" />
+          <span>Diary</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === "docs"}
+          onClick={() => setSection("docs")}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+            section === "docs"
+              ? "bg-accent text-accent-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <FolderLock className="h-3.5 w-3.5" />
+          <span>Docs</span>
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={onOpenNotifications}
+          title="Notification & reminder settings"
+        >
+          <Bell className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="hidden sm:inline">Alerts</span>
+        </Button>
+        {section === "notes" && (
+          <Button
+            size="sm"
+            onClick={() => void handleCreate("paragraph")}
+            disabled={creating}
+          >
+            <Plus className="h-4 w-4" />
+            New Note
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+
+  if (section === "diary") {
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-5">
+        {sectionBar}
+        <NotesDiaryBook
+          pages={notebookPages}
+          todayISO={todayISO}
+          saveState={saveState}
+          onEnsurePage={onEnsureNotebookPage}
+          onUpdatePage={onUpdateNotebookPage}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4">
       <div className="rounded-2xl border border-border bg-surface px-4 py-5 sm:px-6 sm:py-6 shadow-[0_2px_10px_-4px_rgba(24,20,14,0.06)] space-y-5">
-        {/* Top Segmented Switch: Notes | Docs + Alerts */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border pb-4">
-          <div
-            role="tablist"
-            aria-label="Notes and personal documents"
-            className="inline-flex items-center rounded-lg border border-border bg-background/80 p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={section === "notes"}
-              onClick={() => setSection("notes")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                section === "notes"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <StickyNote className="h-3.5 w-3.5" />
-              <span>Notes</span>
-              {notes.length > 0 && (
-                <span className="font-mono text-[10px] opacity-80">
-                  ({notes.length})
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={section === "docs"}
-              onClick={() => setSection("docs")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                section === "docs"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <FolderLock className="h-3.5 w-3.5" />
-              <span>Docs</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onOpenNotifications}
-              title="Notification & reminder settings"
-            >
-              <Bell className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="hidden sm:inline">Alerts</span>
-            </Button>
-            {section === "notes" && (
-              <Button
-                size="sm"
-                onClick={() => void handleCreate("paragraph")}
-                disabled={creating}
-              >
-                <Plus className="h-4 w-4" />
-                New Note
-              </Button>
-            )}
-          </div>
-        </div>
+        <div className="border-b border-border pb-4">{sectionBar}</div>
 
         {section === "docs" ? (
           <DocsVaultView isOnline={isOnline} />

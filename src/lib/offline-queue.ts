@@ -1,4 +1,8 @@
-import type { DailyEntry, NoteRecord } from "@/types/journal";
+import type {
+  DailyEntry,
+  NotebookPageRecord,
+  NoteRecord,
+} from "@/types/journal";
 
 const QUEUE_STORAGE_KEY = "sabr:offline-queue:v1";
 
@@ -22,6 +26,11 @@ export type OfflineOp =
   | {
       type: "note_delete";
       noteId: string;
+    }
+  | {
+      type: "notebook_page_upsert";
+      pageNumber: number;
+      page: NotebookPageRecord;
     }
   | {
       type: "goal_add_task";
@@ -109,6 +118,20 @@ export function enqueueOfflineOp(op: OfflineOp): number {
     return queue.length;
   }
 
+  if (op.type === "notebook_page_upsert") {
+    const idx = queue.findIndex(
+      (q) =>
+        q.type === "notebook_page_upsert" && q.pageNumber === op.pageNumber
+    );
+    if (idx >= 0) {
+      queue[idx] = op;
+    } else {
+      queue.push(op);
+    }
+    writeOfflineQueue(queue);
+    return queue.length;
+  }
+
   if (op.type === "note_create") {
     queue.push(op);
     writeOfflineQueue(queue);
@@ -178,6 +201,7 @@ export interface FlushCallbacks {
   onEntrySynced?: (saved: DailyEntry) => void;
   onNoteCreated?: (tempId: string, saved: NoteRecord) => void;
   onNoteUpdated?: (saved: NoteRecord) => void;
+  onNotebookPageSynced?: (saved: NotebookPageRecord) => void;
   onTaskCreated?: (
     categoryId: string,
     tempId: string,
@@ -303,6 +327,28 @@ async function executeSingleOp(
         return "retry";
       }
       if (res.status >= 500) return "retry";
+      return "ok";
+    }
+
+    if (op.type === "notebook_page_upsert") {
+      const res = await fetch("/api/notebook/page", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pageNumber: op.page.pageNumber,
+          title: op.page.title,
+          content: op.page.content,
+          dateLabel: op.page.dateLabel,
+        }),
+      });
+      if (res.status === 401) {
+        notifySessionExpired();
+        return "retry";
+      }
+      if (res.status >= 500) return "retry";
+      if (!res.ok) return "drop";
+      const saved = (await res.json()) as NotebookPageRecord;
+      callbacks.onNotebookPageSynced?.(saved);
       return "ok";
     }
 
@@ -456,6 +502,9 @@ export function flushOfflineQueue(
           (("key" in q && "key" in head && q.key === head.key) ||
             ("tempId" in q && "tempId" in head && q.tempId === head.tempId) ||
             ("noteId" in q && "noteId" in head && q.noteId === head.noteId) ||
+            ("pageNumber" in q &&
+              "pageNumber" in head &&
+              q.pageNumber === head.pageNumber) ||
             ("taskId" in q && "taskId" in head && q.taskId === head.taskId) ||
             ("categoryId" in q &&
               "categoryId" in head &&

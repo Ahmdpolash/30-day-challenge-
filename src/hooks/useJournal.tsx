@@ -21,6 +21,7 @@ import type {
   DailyEntry,
   GoalCategory,
   JournalPayload,
+  NotebookPageRecord,
   NoteItem,
   NoteMode,
   NoteRecord,
@@ -51,6 +52,7 @@ interface JournalContextValue {
   currentDayNumber: number;
   entriesList: DailyEntry[];
   notes: NoteRecord[];
+  notebookPages: NotebookPageRecord[];
   noteIdMap: Record<string, string>;
   isViewingArchivedCycle: boolean;
   getEntry: (dayNumber: number) => DailyEntry | undefined;
@@ -77,6 +79,11 @@ interface JournalContextValue {
   createNote: (mode?: NoteMode) => Promise<NoteRecord | null>;
   updateNote: (noteId: string, patch: NotePatch, immediate?: boolean) => void;
   deleteNote: (noteId: string) => Promise<void>;
+  ensureNotebookPage: (pageNumber: number) => void;
+  updateNotebookPage: (
+    pageNumber: number,
+    patch: { title?: string; content?: string }
+  ) => void;
 }
 
 const JournalContext = createContext<JournalContextValue | null>(null);
@@ -98,9 +105,23 @@ function readSwrCache(): { todayISO: string; payload: JournalPayload } | null {
       payload?: JournalPayload;
     };
     if (parsed?.payload?.activeCycle && Array.isArray(parsed.payload.notes)) {
+      const today = parsed.todayISO || getTodayISODate();
+      const pages = Array.isArray(parsed.payload.notebookPages)
+        ? parsed.payload.notebookPages
+        : [
+            {
+              id: "notebook-page-1",
+              pageNumber: 1,
+              title: "",
+              content: "",
+              dateLabel: today,
+              createdAt: parsed.payload.activeCycle.createdAt,
+              updatedAt: parsed.payload.activeCycle.createdAt,
+            },
+          ];
       return {
-        todayISO: parsed.todayISO || getTodayISODate(),
-        payload: parsed.payload,
+        todayISO: today,
+        payload: { ...parsed.payload, notebookPages: pages },
       };
     }
     return null;
@@ -262,6 +283,24 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
               )
             ),
           };
+        });
+      },
+      onNotebookPageSynced: (saved) => {
+        setAndCacheData((prev) => {
+          if (!prev) return prev;
+          const exists = prev.notebookPages.some(
+            (p) => p.pageNumber === saved.pageNumber
+          );
+          const nextPages = exists
+            ? prev.notebookPages.map((p) =>
+                p.pageNumber === saved.pageNumber
+                  ? { ...p, id: saved.id, updatedAt: saved.updatedAt }
+                  : p
+              )
+            : [...prev.notebookPages, saved].sort(
+                (a, b) => a.pageNumber - b.pageNumber
+              );
+          return { ...prev, notebookPages: nextPages };
         });
       },
       onCategoryCreated: (tempId, saved) => {
@@ -455,6 +494,19 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
             { type: "application/json" }
           );
           navigator.sendBeacon?.(`/api/notes/${op.noteId}`, blob);
+        } else if (op.type === "notebook_page_upsert") {
+          const blob = new Blob(
+            [
+              JSON.stringify({
+                pageNumber: op.page.pageNumber,
+                title: op.page.title,
+                content: op.page.content,
+                dateLabel: op.page.dateLabel,
+              }),
+            ],
+            { type: "application/json" }
+          );
+          navigator.sendBeacon?.("/api/notebook/page", blob);
         }
       }
     };
@@ -953,6 +1005,92 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     [scheduleQueueFlush, setAndCacheData]
   );
 
+  // --- Multi-page Personal Notebook Diary CRUD (real-time + offline synced) ---
+  const ensureNotebookPage = useCallback(
+    (pageNumber: number) => {
+      const safeNum = Math.max(1, Math.floor(pageNumber));
+      const now = new Date().toISOString();
+      const today = getTodayISODate();
+      setAndCacheData((prev) => {
+        if (!prev) return prev;
+        if (prev.notebookPages.some((p) => p.pageNumber === safeNum)) {
+          return prev;
+        }
+        const created: NotebookPageRecord = {
+          id: `notebook-page-${safeNum}`,
+          pageNumber: safeNum,
+          title: "",
+          content: "",
+          dateLabel: today,
+          createdAt: now,
+          updatedAt: now,
+        };
+        return {
+          ...prev,
+          notebookPages: [...prev.notebookPages, created].sort(
+            (a, b) => a.pageNumber - b.pageNumber
+          ),
+        };
+      }, today);
+    },
+    [setAndCacheData]
+  );
+
+  const updateNotebookPage = useCallback(
+    (pageNumber: number, patch: { title?: string; content?: string }) => {
+      const safeNum = Math.max(1, Math.floor(pageNumber));
+      const now = new Date().toISOString();
+      const today = getTodayISODate();
+
+      setAndCacheData((prev) => {
+        if (!prev) return prev;
+        const existing = prev.notebookPages.find(
+          (p) => p.pageNumber === safeNum
+        );
+        const updated: NotebookPageRecord = existing
+          ? {
+              ...existing,
+              title: patch.title !== undefined ? patch.title : existing.title,
+              content:
+                patch.content !== undefined ? patch.content : existing.content,
+              dateLabel: existing.dateLabel || today,
+              updatedAt: now,
+            }
+          : {
+              id: `notebook-page-${safeNum}`,
+              pageNumber: safeNum,
+              title: patch.title ?? "",
+              content: patch.content ?? "",
+              dateLabel: today,
+              createdAt: now,
+              updatedAt: now,
+            };
+
+        enqueueOfflineOp({
+          type: "notebook_page_upsert",
+          pageNumber: safeNum,
+          page: updated,
+        });
+
+        const nextPages = existing
+          ? prev.notebookPages.map((p) =>
+              p.pageNumber === safeNum ? updated : p
+            )
+          : [...prev.notebookPages, updated].sort(
+              (a, b) => a.pageNumber - b.pageNumber
+            );
+
+        return {
+          ...prev,
+          notebookPages: nextPages,
+        };
+      }, today);
+
+      scheduleQueueFlush("text");
+    },
+    [scheduleQueueFlush, setAndCacheData]
+  );
+
   const entriesList = useMemo(() => {
     if (!data) return [];
     return Object.values(data.entries).sort(
@@ -961,6 +1099,11 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
   }, [data]);
 
   const notes = useMemo(() => data?.notes ?? [], [data]);
+
+  const notebookPages = useMemo(() => {
+    const pages = data?.notebookPages ?? [];
+    return [...pages].sort((a, b) => a.pageNumber - b.pageNumber);
+  }, [data]);
 
   const currentDayNumber = useMemo(() => {
     if (!data || !todayISO) return 1;
@@ -994,6 +1137,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       currentDayNumber,
       entriesList,
       notes,
+      notebookPages,
       noteIdMap,
       isViewingArchivedCycle,
       getEntry,
@@ -1016,6 +1160,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       createNote,
       updateNote,
       deleteNote,
+      ensureNotebookPage,
+      updateNotebookPage,
     }),
     [
       data,
@@ -1029,6 +1175,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       currentDayNumber,
       entriesList,
       notes,
+      notebookPages,
       noteIdMap,
       isViewingArchivedCycle,
       getEntry,
@@ -1051,6 +1198,8 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
       createNote,
       updateNote,
       deleteNote,
+      ensureNotebookPage,
+      updateNotebookPage,
     ]
   );
 

@@ -61,6 +61,7 @@ export function NotebookWorkspace() {
     currentDayNumber,
     entriesList,
     notes,
+    notebookPages,
     noteIdMap,
     isViewingArchivedCycle,
     getEntry,
@@ -81,6 +82,8 @@ export function NotebookWorkspace() {
     createNote,
     updateNote,
     deleteNote,
+    ensureNotebookPage,
+    updateNotebookPage,
   } = useJournal();
   const { theme, toggleTheme } = useTheme();
   const { lockNow } = usePinLock();
@@ -417,12 +420,16 @@ export function NotebookWorkspace() {
         ) : activeTab === "notes" ? (
           <NotesView
             notes={notes}
+            notebookPages={notebookPages}
+            todayISO={todayISO}
             noteIdMap={noteIdMap}
             saveState={saveState}
             isOnline={isOnline}
             onCreateNote={createNote}
             onUpdateNote={updateNote}
             onDeleteNote={deleteNote}
+            onEnsureNotebookPage={ensureNotebookPage}
+            onUpdateNotebookPage={updateNotebookPage}
             onFlushSaves={flushAllSaves}
             onOpenNotifications={() => setNotificationsOpen(true)}
           />

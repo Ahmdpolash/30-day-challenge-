@@ -7,6 +7,7 @@ import type {
   DailyEntry,
   GoalCategory,
   JournalPayload,
+  NotebookPageRecord,
   NoteItem,
   NoteMode,
   NoteRecord,
@@ -86,6 +87,26 @@ export function toNoteRecord(n: {
     reminderSent: n.reminderSent,
     createdAt: n.createdAt.toISOString(),
     updatedAt: n.updatedAt.toISOString(),
+  };
+}
+
+export function toNotebookPageRecord(p: {
+  id: string;
+  pageNumber: number;
+  title: string;
+  content: string;
+  dateLabel: string;
+  createdAt: Date;
+  updatedAt: Date;
+}): NotebookPageRecord {
+  return {
+    id: p.id,
+    pageNumber: p.pageNumber,
+    title: p.title,
+    content: p.content,
+    dateLabel: p.dateLabel,
+    createdAt: p.createdAt.toISOString(),
+    updatedAt: p.updatedAt.toISOString(),
   };
 }
 
@@ -175,18 +196,22 @@ export async function getJournalPayload(
   todayISO: string,
   requestedCycleId?: string | null
 ): Promise<JournalPayload> {
-  const [initialCycles, initialGoals, dbNotes] = await withNeonRetry(() =>
-    prisma.$transaction([
-      prisma.cycle.findMany({ orderBy: { cycleNumber: "asc" } }),
-      prisma.goalCategory.findMany({
-        orderBy: { sortOrder: "asc" },
-        include: { tasks: { orderBy: { sortOrder: "asc" } } },
-      }),
-      prisma.note.findMany({
-        orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
-      }),
-    ])
-  );
+  const [initialCycles, initialGoals, dbNotes, dbNotebookPages] =
+    await withNeonRetry(() =>
+      prisma.$transaction([
+        prisma.cycle.findMany({ orderBy: { cycleNumber: "asc" } }),
+        prisma.goalCategory.findMany({
+          orderBy: { sortOrder: "asc" },
+          include: { tasks: { orderBy: { sortOrder: "asc" } } },
+        }),
+        prisma.note.findMany({
+          orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
+        }),
+        prisma.notebookPage.findMany({
+          orderBy: { pageNumber: "asc" },
+        }),
+      ])
+    );
 
   let allCycles = initialCycles;
   let dbGoals = initialGoals;
@@ -284,6 +309,21 @@ export async function getJournalPayload(
     tasks: g.tasks.map((t) => ({ id: t.id, label: t.label })),
   }));
 
+  const notebookPages: NotebookPageRecord[] =
+    dbNotebookPages.length > 0
+      ? dbNotebookPages.map(toNotebookPageRecord)
+      : [
+          {
+            id: "notebook-page-1",
+            pageNumber: 1,
+            title: "",
+            content: "",
+            dateLabel: todayISO,
+            createdAt: selectedCycle.createdAt.toISOString(),
+            updatedAt: selectedCycle.createdAt.toISOString(),
+          },
+        ];
+
   return {
     activeCycle: toCycleSummary(selectedCycle),
     latestCycleId: latestCycle.id,
@@ -291,6 +331,7 @@ export async function getJournalPayload(
     goals,
     entries,
     notes: dbNotes.map(toNoteRecord),
+    notebookPages,
   };
 }
 
